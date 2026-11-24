@@ -2,8 +2,8 @@ import { asc, desc, eq, inArray } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { classes, parentStudents, studentClassHistory, students, users } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
-import { requireAuth } from "@/lib/auth";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
+import { hasRole, requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling } from "@/lib/http";
 import { adminCreateStudentSchema } from "@/lib/validators";
 
@@ -82,12 +82,12 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   if (uniqueParents.length > 0) {
     const parentIds = uniqueParents.map((p) => p.parentId);
     const foundParents = await db
-      .select({ id: users.id, role: users.role, status: users.status })
+      .select({ id: users.id, roles: users.roles, status: users.status })
       .from(users)
       .where(inArray(users.id, parentIds));
     if (
       foundParents.length !== parentIds.length ||
-      foundParents.some((u) => u.role !== "PARENT" || u.status === "INACTIVE")
+      foundParents.some((u) => !hasRole({ roles: u.roles }, "PARENT") || u.status === "INACTIVE")
     ) {
       return jsonError(400, "Todos los vínculos familiares deben corresponder a padres activos o pendientes");
     }
@@ -125,7 +125,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: actorRoleFor(auth.user, { area: "admin" }),
         action: "STUDENT_CREATE",
         entityType: "student",
         entityId: student.id,

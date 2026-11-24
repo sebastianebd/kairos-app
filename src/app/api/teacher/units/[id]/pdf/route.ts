@@ -2,19 +2,21 @@ import { and, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { classTeachers, units } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { jsonError, withErrorHandling } from "@/lib/http";
 import { storage } from "@/lib/storage";
+import { resolveTeacherScopeFromReq } from "@/lib/teacher";
 import { uuidV4Schema } from "@/lib/validators";
 
 type RouteCtx = { params: Promise<{ id: string }> };
 
-// Descarga segura para Profesores de la clase y Super Admin (nunca DRAFT ni PARENT).
+// Descarga segura para Profesores de la clase (`scope=assigned`) y Supervisión Admin (`scope=all`), nunca DRAFT ni PARENT.
 export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => {
   const auth = await requireAuth(req, { allowedRoles: ["TEACHER", "SUPER_ADMIN"] });
   if (!auth.ok) return auth.response;
 
+  const scope = resolveTeacherScopeFromReq(auth.user, req);
   const { id } = await ctx.params;
   if (!uuidV4Schema.safeParse(id).success) return jsonError(400, "ID de unidad inválido");
 
@@ -27,7 +29,7 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
     return jsonError(404, "La unidad no tiene un PDF adjunto");
   }
 
-  if (auth.user.role === "TEACHER") {
+  if (scope !== "all") {
     const [assigned] = await db
       .select({ classId: classTeachers.classId })
       .from(classTeachers)
@@ -40,7 +42,7 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
 
   await recordAuditLog({
     actorUserId: auth.user.id,
-    actorRole: auth.user.role,
+    actorRole: actorRoleFor(auth.user, { area: "teacher", scope }),
     action: "PDF_DOWNLOAD",
     entityType: "unit",
     entityId: unit.id,

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   date,
   index,
   integer,
@@ -13,23 +14,33 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+import type { Role } from "@/lib/security";
 
 // Esquema según docs/02-diseno-y-arquitectura.md §3 y límites de docs/03-seguridad.md §7.
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => ts("created_at").notNull().defaultNow();
 
-export const users = pgTable("users", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  rut: varchar("rut", { length: 10 }).notNull().unique(),
-  fullName: varchar("full_name", { length: 80 }).notNull(),
-  email: varchar("email", { length: 120 }).notNull().unique(),
-  phone: varchar("phone", { length: 15 }),
-  role: varchar("role", { length: 20 }).notNull(), // SUPER_ADMIN | TEACHER | PARENT
-  status: varchar("status", { length: 24 }).notNull().default("PENDING_ONBOARDING"), // PENDING_ONBOARDING | ACTIVE | INACTIVE
-  onboardedAt: ts("onboarded_at"),
-  lastSeenAt: ts("last_seen_at"),
-  createdAt: createdAt(),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    rut: varchar("rut", { length: 10 }).notNull().unique(),
+    fullName: varchar("full_name", { length: 80 }).notNull(),
+    email: varchar("email", { length: 120 }).notNull().unique(),
+    phone: varchar("phone", { length: 15 }),
+    roles: text("roles").array().$type<Role[]>().notNull(), // 1..3 roles sin duplicados: SUPER_ADMIN | TEACHER | PARENT
+    status: varchar("status", { length: 24 }).notNull().default("PENDING_ONBOARDING"), // PENDING_ONBOARDING | ACTIVE | INACTIVE
+    onboardedAt: ts("onboarded_at"),
+    lastSeenAt: ts("last_seen_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "users_roles_valid_chk",
+      sql`cardinality(${t.roles}) BETWEEN 1 AND 3 AND ${t.roles} <@ ARRAY['SUPER_ADMIN', 'TEACHER', 'PARENT']::text[] AND NOT (cardinality(${t.roles}) > 1 AND (${t.roles}[1] = ${t.roles}[2] OR (cardinality(${t.roles}) = 3 AND (${t.roles}[1] = ${t.roles}[3] OR ${t.roles}[2] = ${t.roles}[3]))))`,
+    ),
+  ],
+);
 
 export const otpCodes = pgTable("otp_codes", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -132,10 +143,7 @@ export const units = pgTable(
     status: varchar("status", { length: 12 }).notNull().default("DRAFT"), // DRAFT | ACTIVE | FINISHED
     createdAt: createdAt(),
   },
-  (t) => [
-    // Máximo 1 unidad ACTIVE por clase
-    uniqueIndex("units_one_active_per_class_idx").on(t.classId).where(sql`${t.status} = 'ACTIVE'`),
-  ],
+  (t) => [index("units_class_status_order_idx").on(t.classId, t.status, t.orderNumber, t.createdAt)],
 );
 
 export const lessons = pgTable(
@@ -143,17 +151,33 @@ export const lessons = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     unitId: uuid("unit_id").notNull().references(() => units.id, { onDelete: "cascade" }),
-    lessonNumber: integer("lesson_number").notNull(), // 1..14
+    lessonNumber: integer("lesson_number").notNull(), // 1..N (dinámico, máx 52)
     title: varchar("title", { length: 120 }), // nullable en DRAFT
     biblePassage: varchar("bible_passage", { length: 80 }),
+    sourceText: text("source_text"), // texto base extraído del PDF (exclusivo Administrador)
     parentSummary: jsonb("parent_summary").$type<string[]>(),
     reinforcementQuestions: jsonb("reinforcement_questions").$type<string[]>(),
     classSundayDate: date("class_sunday_date"),
     unlockAt: ts("unlock_at"),
+    assignedTeacherId: uuid("assigned_teacher_id").references(() => users.id, { onDelete: "set null" }),
     scheduleStatus: varchar("schedule_status", { length: 20 }).notNull().default("SCHEDULED"), // SCHEDULED | PAUSED | FORCE_UNLOCKED | FORCE_LOCKED
     pushSent: boolean("push_sent").notNull().default(false),
   },
   (t) => [uniqueIndex("lessons_unit_number_idx").on(t.unitId, t.lessonNumber)],
+);
+
+export const unitSpecialSundays = pgTable(
+  "unit_special_sundays",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    unitId: uuid("unit_id").notNull().references(() => units.id, { onDelete: "cascade" }),
+    sundayDate: date("sunday_date").notNull(),
+    mode: varchar("mode", { length: 12 }).notNull().default("NA"), // NA (Sin clase) | FREE (Clase libre)
+    assignedTeacherId: uuid("assigned_teacher_id").references(() => users.id, { onDelete: "set null" }),
+    note: varchar("note", { length: 100 }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("unit_special_sundays_unit_date_idx").on(t.unitId, t.sundayDate)],
 );
 
 export const lessonViews = pgTable(

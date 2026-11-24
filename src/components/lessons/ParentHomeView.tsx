@@ -78,7 +78,7 @@ export function ParentHomeView({ profile }: { profile: UserProfile }) {
             Contacta al encargado de Escuela Dominical para vincular o reactivar a tu(s) hijo(s).
           </p>
           <Link
-            href="/perfil"
+            href="/perfil?mode=parent"
             className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover"
           >
             Ir a Mi Perfil

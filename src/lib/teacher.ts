@@ -1,19 +1,35 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
-import type { NextResponse } from "next/server";
+import type { NextRequest, NextResponse } from "next/server";
 import { db, type DbOrTx } from "@/db";
 import { classes, classTeachers } from "@/db/schema";
-import type { AuthUser } from "@/lib/auth";
+import { hasRole, type AuthUser } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 import { uuidV4Schema } from "@/lib/validators";
+
+export type TeacherScope = "assigned" | "all";
+
+/**
+ * Resuelve el alcance efectivo para rutas `/api/teacher/*`:
+ * `"all"` SOLO se habilita cuando `rawScope === "all"` y el actor tiene rol `SUPER_ADMIN`.
+ * En cualquier otro caso degrada de forma segura a `"assigned"`.
+ */
+export function resolveTeacherScope(user: Pick<AuthUser, "roles">, rawScope?: string | null): TeacherScope {
+  return rawScope === "all" && hasRole(user, "SUPER_ADMIN") ? "all" : "assigned";
+}
+
+export function resolveTeacherScopeFromReq(user: Pick<AuthUser, "roles">, req: NextRequest): TeacherScope {
+  return resolveTeacherScope(user, new URL(req.url).searchParams.get("scope"));
+}
 
 export type AuthorizedClassResult =
   | { ok: true; classRow: typeof classes.$inferSelect }
   | { ok: false; response: NextResponse };
 
-/** Verifica existencia de clase y acceso del profesor (`class_teachers`) o `SUPER_ADMIN` sin restricción. */
+/** Verifica existencia de clase y acceso según `scope` (`"all"` para supervisión `SUPER_ADMIN`, `"assigned"` exige `class_teachers`). */
 export async function assertTeacherClassAccess(
   user: AuthUser,
   classId: string,
+  scope: TeacherScope = "assigned",
   executor: DbOrTx = db,
 ): Promise<AuthorizedClassResult> {
   if (!uuidV4Schema.safeParse(classId).success) {
@@ -25,7 +41,8 @@ export async function assertTeacherClassAccess(
     return { ok: false, response: jsonError(404, "Clase no encontrada") };
   }
 
-  if (user.role === "TEACHER") {
+  const effectiveScope = resolveTeacherScope(user, scope);
+  if (effectiveScope !== "all") {
     const [assigned] = await executor
       .select({ classId: classTeachers.classId })
       .from(classTeachers)
@@ -40,9 +57,9 @@ export async function assertTeacherClassAccess(
   return { ok: true, classRow };
 }
 
-/** Obtiene las clases accesibles para el actor (`TEACHER`: asignadas; `SUPER_ADMIN`: todas). */
-export async function listAccessibleClasses(user: AuthUser) {
-  if (user.role === "SUPER_ADMIN") {
+/** Obtiene las clases accesibles según `scope` (`"assigned"`: `class_teachers`; `"all"` + `SUPER_ADMIN`: todas). */
+export async function listAccessibleClasses(user: AuthUser, scope: TeacherScope = "assigned") {
+  if (resolveTeacherScope(user, scope) === "all") {
     return db
       .select({
         id: classes.id,
@@ -75,14 +92,19 @@ export async function getTeacherAssignedClassIds(teacherId: string): Promise<str
   return rows.map((r) => r.classId);
 }
 
-/** Carga nombres de usuario por lista de IDs sin consultas redundantes. */
-export async function getTeacherClassFilterIds(user: AuthUser, requestedClassId?: string): Promise<string[] | NextResponse> {
+/** Obtiene los IDs de clase visibles según `scope` y un `requestedClassId` opcional. */
+export async function getTeacherClassFilterIds(
+  user: AuthUser,
+  requestedClassId?: string,
+  scope: TeacherScope = "assigned",
+): Promise<string[] | NextResponse> {
+  const effectiveScope = resolveTeacherScope(user, scope);
   if (requestedClassId) {
-    const access = await assertTeacherClassAccess(user, requestedClassId);
+    const access = await assertTeacherClassAccess(user, requestedClassId, effectiveScope);
     if (!access.ok) return access.response;
     return [requestedClassId];
   }
-  if (user.role === "TEACHER") {
+  if (effectiveScope !== "all") {
     return getTeacherAssignedClassIds(user.id);
   }
   const all = await db.select({ id: classes.id }).from(classes);

@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   lessons,
@@ -11,6 +11,7 @@ import {
   units,
   users,
 } from "@/db/schema";
+import { userHasRoleSql } from "@/lib/db-roles";
 import {
   isPushConfigured,
   PUSH_NEW_LESSON_PAYLOAD,
@@ -112,6 +113,9 @@ export async function runDailyCron(options: { now?: Date; sendPush?: PushSenderF
         notInArray(lessons.scheduleStatus, ["PAUSED", "FORCE_LOCKED"]),
         gte(lessons.unlockAt, mondayStartUtc),
         lte(lessons.unlockAt, now),
+        isNotNull(lessons.biblePassage),
+        sql`jsonb_array_length(COALESCE(${lessons.parentSummary}, '[]'::jsonb)) >= 1`,
+        sql`jsonb_array_length(COALESCE(${lessons.reinforcementQuestions}, '[]'::jsonb)) >= 2`,
       ),
     );
 
@@ -147,7 +151,7 @@ export async function runDailyCron(options: { now?: Date; sendPush?: PushSenderF
       and(
         inArray(students.classId, eligibleClassIds),
         eq(students.status, "ACTIVE"),
-        eq(users.role, "PARENT"),
+        userHasRoleSql(users.roles, "PARENT"),
         eq(users.status, "ACTIVE"),
       ),
     );

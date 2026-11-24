@@ -1,25 +1,34 @@
 "use client";
 
+import { CompactSelect } from "@/components/ui/CompactSelect";
+import { useToast } from "@/components/ui/ToastProvider";
+
 import { useCallback, useEffect, useState } from "react";
 import type { KpiSummary } from "@/lib/kpi-math";
 import type { TeacherClassItem } from "./types";
 
-export function TeacherResumenView() {
+export function TeacherResumenView({ scope = "assigned" }: { scope?: "assigned" | "all" }) {
   const [classes, setClasses] = useState<TeacherClassItem[]>([]);
   const [selectedClassId, setSelectedClassId] = useState("");
+  const toast = useToast();
   const [kpis, setKpis] = useState<KpiSummary | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const setError = useCallback(
+    (msg: string | null) => {
+      if (msg) toast.error(msg);
+    },
+    [toast],
+  );
 
   const loadData = useCallback(async (classIdFilter: string) => {
     setLoading(true);
     setError(null);
     try {
       const kpiUrl = classIdFilter
-        ? `/api/teacher/kpis?classId=${encodeURIComponent(classIdFilter)}`
-        : "/api/teacher/kpis";
+        ? `/api/teacher/kpis?scope=${scope}&classId=${encodeURIComponent(classIdFilter)}`
+        : `/api/teacher/kpis?scope=${scope}`;
 
-      const [clsRes, kpiRes] = await Promise.all([fetch("/api/teacher/classes"), fetch(kpiUrl)]);
+      const [clsRes, kpiRes] = await Promise.all([fetch(`/api/teacher/classes?scope=${scope}`), fetch(kpiUrl)]);
       const clsBody = (await clsRes.json().catch(() => ({}))) as { classes?: TeacherClassItem[]; error?: string };
       const kpiBody = (await kpiRes.json().catch(() => ({}))) as { kpis?: KpiSummary; error?: string };
 
@@ -39,7 +48,7 @@ export function TeacherResumenView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [scope, setError]);
 
   useEffect(() => {
     void loadData(selectedClassId);
@@ -76,26 +85,20 @@ export function TeacherResumenView() {
             </p>
           </div>
           {classes.length > 0 && (
-            <select
-              aria-label="Filtrar KPIs por clase"
+            <CompactSelect
+              ariaLabel="Filtrar KPIs por clase"
               value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
-              className="min-h-11 rounded-xl border border-border bg-bg px-3 text-sm font-medium text-fg"
-            >
-              <option value="">Todas mis clases</option>
-              {classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedClassId(val)}
+              className="min-w-44"
+              triggerClassName="min-h-11 bg-bg text-sm font-medium"
+              options={[
+                { value: "", label: "Todas mis clases" },
+                ...classes.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+            />
           )}
         </div>
       </section>
-
-      {error && (
-        <div className="rounded-xl border border-danger/30 bg-danger-bg px-4 py-3 text-sm text-danger">{error}</div>
-      )}
 
       {loading ? (
         <div className="grid gap-3 sm:grid-cols-3">
@@ -103,6 +106,10 @@ export function TeacherResumenView() {
           <div className="h-28 animate-pulse rounded-2xl bg-border/60" />
           <div className="h-28 animate-pulse rounded-2xl bg-border/60" />
         </div>
+      ) : classes.length === 0 ? (
+        <section className="rounded-2xl border border-border bg-surface p-5 text-sm text-fg-muted">
+          No tienes clases asignadas por el momento.
+        </section>
       ) : (
         <section className="grid gap-3 sm:grid-cols-3">
           {cards.map((card) => (

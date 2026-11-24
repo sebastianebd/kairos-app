@@ -6,6 +6,7 @@ import { requireAuth, type AuthUser } from "@/lib/auth";
 import { jsonError } from "@/lib/http";
 import {
   getEligibleChildrenForUnit,
+  isLessonAvailableForParent,
   isLessonUnlockedForParent,
   validateRequestedStudentIds,
   type ParentAccessContext,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/parent-rules";
 import { uuidV4Schema } from "@/lib/validators";
 
-export { getEligibleChildrenForUnit, isLessonUnlockedForParent, validateRequestedStudentIds };
+export { getEligibleChildrenForUnit, isLessonAvailableForParent, isLessonUnlockedForParent, validateRequestedStudentIds };
 export type { ParentAccessContext, ParentActiveChild };
 
 /** Carga hijos ACTIVE del padre y sus clases actuales + históricas (`student_class_history`). */
@@ -115,8 +116,8 @@ export async function authorizeParentLesson(
     return { ok: false, response: jsonError(403, "No tienes autorización para acceder a esta clase") };
   }
 
-  if (!isLessonUnlockedForParent(row.lesson, now)) {
-    return { ok: false, response: jsonError(403, "Esta lección aún se encuentra bloqueada") };
+  if (!isLessonAvailableForParent(row.lesson, now)) {
+    return { ok: false, response: jsonError(403, "Esta lección aún se encuentra bloqueada o en preparación") };
   }
 
   return {

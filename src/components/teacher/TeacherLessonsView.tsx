@@ -1,6 +1,9 @@
 "use client";
 
-import { ArrowLeft, BookOpen, CheckCircle2, Clock, Download, Eye, EyeOff, Users } from "lucide-react";
+import { CompactSelect } from "@/components/ui/CompactSelect";
+import { useToast } from "@/components/ui/ToastProvider";
+
+import { ArrowLeft, BookOpen, CheckCircle2, ChevronDown, Clock, Download, Eye, EyeOff, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { formatSantiagoDate, formatSantiagoDateTime } from "@/lib/timezone";
 import type { TeacherClassItem, TeacherLessonTrackingResponse, TeacherUnitItem } from "./types";
@@ -12,13 +15,34 @@ const SCHEDULE_BADGE: Record<string, string> = {
   FORCE_LOCKED: "Bloqueada para padres",
 };
 
-export function TeacherLessonsView() {
+export function TeacherLessonsView({
+  currentUserId,
+  scope = "assigned",
+}: {
+  currentUserId?: string;
+  scope?: "assigned" | "all";
+}) {
   const [classes, setClasses] = useState<TeacherClassItem[]>([]);
   const [selectedClassId, setSelectedClassId] = useState("ALL");
   const [units, setUnits] = useState<TeacherUnitItem[]>([]);
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [downloadingUnitId, setDownloadingUnitId] = useState<string | null>(null);
+  const [expandedFinishedIds, setExpandedFinishedIds] = useState<Set<string>>(() => new Set());
+  const toggleFinishedUnit = useCallback((unitId: string) => {
+    setExpandedFinishedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(unitId)) next.delete(unitId);
+      else next.add(unitId);
+      return next;
+    });
+  }, []);
+  const setError = useCallback(
+    (msg: string | null) => {
+      if (msg) toast.error(msg);
+    },
+    [toast],
+  );
 
   const [tracking, setTracking] = useState<TeacherLessonTrackingResponse | null>(null);
   const [loadingTracking, setLoadingTracking] = useState(false);
@@ -28,7 +52,10 @@ export function TeacherLessonsView() {
     setLoading(true);
     setError(null);
     try {
-      const [clsRes, unitRes] = await Promise.all([fetch("/api/teacher/classes"), fetch("/api/teacher/units")]);
+      const [clsRes, unitRes] = await Promise.all([
+        fetch(`/api/teacher/classes?scope=${scope}`),
+        fetch(`/api/teacher/units?scope=${scope}`),
+      ]);
       const clsBody = (await clsRes.json().catch(() => ({}))) as { classes?: TeacherClassItem[]; error?: string };
       const unitBody = (await unitRes.json().catch(() => ({}))) as { units?: TeacherUnitItem[]; error?: string };
 
@@ -51,7 +78,7 @@ export function TeacherLessonsView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [scope, setError]);
 
   useEffect(() => {
     void loadInitial();
@@ -61,7 +88,7 @@ export function TeacherLessonsView() {
     setDownloadingUnitId(unitId);
     setError(null);
     try {
-      const res = await fetch(`/api/teacher/units/${unitId}/pdf`);
+      const res = await fetch(`/api/teacher/units/${unitId}/pdf?scope=${scope}`);
       const body = (await res.json().catch(() => ({}))) as { url?: string; title?: string; error?: string };
       if (!res.ok || !body.url) {
         setError(body.error ?? "No se pudo obtener el enlace del PDF");
@@ -85,7 +112,7 @@ export function TeacherLessonsView() {
     setDetailTab(initialTab);
     setError(null);
     try {
-      const res = await fetch(`/api/teacher/lessons/${lessonId}/tracking`);
+      const res = await fetch(`/api/teacher/lessons/${lessonId}/tracking?scope=${scope}`);
       const body = (await res.json().catch(() => ({}))) as TeacherLessonTrackingResponse & { error?: string };
       if (!res.ok || !body.lesson) {
         setError(body.error ?? "No se pudo cargar la lección");
@@ -136,7 +163,7 @@ export function TeacherLessonsView() {
                 {lesson.classSundayDate && (
                   <span className="tabular-nums">Clase domingo {formatSantiagoDate(lesson.classSundayDate)}</span>
                 )}
-                <span className="rounded-full bg-muted-bg px-2 py-0.5 font-medium text-fg">
+                <span className="rounded-full bg-locked-bg px-2 py-0.5 font-medium text-fg">
                   {SCHEDULE_BADGE[lesson.scheduleStatus] ?? lesson.scheduleStatus}
                 </span>
               </div>
@@ -294,43 +321,42 @@ export function TeacherLessonsView() {
       <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
         <h1 className="text-lg font-bold text-fg">Lecciones y PDF</h1>
         <p className="mt-1 text-xs text-fg-muted">
-          Accede a las 14 lecciones sin bloqueo semanal, descarga el PDF original y revisa el seguimiento de padres.
+          Accede a todas las lecciones sin bloqueo semanal, descarga el PDF original y revisa el seguimiento de padres.
         </p>
 
         {classes.length > 1 && (
-          <select
-            aria-label="Filtrar unidades por clase"
+          <CompactSelect
+            ariaLabel="Filtrar unidades por clase"
             value={selectedClassId}
-            onChange={(e) => setSelectedClassId(e.target.value)}
-            className="mt-3 min-h-11 w-full rounded-xl border border-border bg-bg px-3 text-sm font-medium text-fg"
-          >
-            <option value="ALL">Todas mis clases</option>
-            {classes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setSelectedClassId(val)}
+            className="mt-3 w-full"
+            triggerClassName="min-h-11 bg-bg text-sm font-medium"
+            options={[
+              { value: "ALL", label: "Todas mis clases" },
+              ...classes.map((c) => ({ value: c.id, label: c.name })),
+            ]}
+          />
         )}
       </section>
-
-      {error && (
-        <div className="rounded-xl border border-danger/30 bg-danger-bg px-4 py-3 text-sm text-danger">{error}</div>
-      )}
 
       {visibleUnits.length === 0 ? (
         <section className="rounded-2xl border border-border bg-surface p-5">
           <p className="text-sm text-fg-muted">Aún no hay unidades publicadas o finalizadas para mostrar.</p>
         </section>
       ) : (
-        visibleUnits.map((unit) => (
+        visibleUnits.map((unit) => {
+          const isFinished = unit.status !== "ACTIVE";
+          const isExpanded = !isFinished || expandedFinishedIds.has(unit.id);
+          const lessonsCount = unit.lessons.length;
+
+          return (
           <section key={unit.id} className="space-y-3 rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div>
                 <div className="flex items-center gap-2">
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                      unit.status === "ACTIVE" ? "bg-tint text-tint-text" : "bg-muted-bg text-fg-muted"
+                      unit.status === "ACTIVE" ? "bg-tint text-tint-text" : "bg-locked-bg text-fg-muted"
                     }`}
                   >
                     {unit.status === "ACTIVE" ? "Unidad Activa" : "Finalizada"}
@@ -347,7 +373,7 @@ export function TeacherLessonsView() {
                   type="button"
                   disabled={downloadingUnitId === unit.id}
                   onClick={() => void handleDownloadPdf(unit.id)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-bold text-white hover:bg-primary-hover disabled:opacity-50"
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 text-xs font-bold text-white transition-colors hover:bg-primary-hover disabled:opacity-50 sm:w-auto"
                 >
                   <Download className="h-4 w-4" />
                   {downloadingUnitId === unit.id ? "Generando..." : "Descargar PDF de la Unidad"}
@@ -355,40 +381,143 @@ export function TeacherLessonsView() {
               )}
             </div>
 
-            <ul className="space-y-2">
-              {unit.lessons.map((lesson) => (
-                <li key={lesson.id} className="rounded-xl border border-border bg-bg p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-primary">Lección {lesson.lessonNumber}</p>
-                      <p className="font-semibold text-fg">{lesson.title || `Lección ${lesson.lessonNumber}`}</p>
-                      <p className="text-xs text-fg-muted">
-                        {lesson.biblePassage || "Sin pasaje"}
-                        {lesson.classSundayDate ? ` · Dom ${formatSantiagoDate(lesson.classSundayDate)}` : ""}
+            {isFinished && (
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                onClick={() => toggleFinishedUnit(unit.id)}
+                className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-bg px-3.5 text-xs font-semibold text-fg transition-colors hover:border-primary/40"
+              >
+                <span>
+                  {isExpanded
+                    ? "Ocultar lecciones"
+                    : `Ver ${lessonsCount} ${lessonsCount === 1 ? "lección" : "lecciones"}`}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-fg-muted transition-transform ${isExpanded ? "rotate-180" : ""}`}
+                />
+              </button>
+            )}
+
+            {isExpanded && (
+            <ul className="space-y-2.5">
+              {[
+                ...unit.lessons.map((lesson) => ({
+                  kind: "LESSON" as const,
+                  sundayDate: lesson.classSundayDate ?? "9999-99-99",
+                  lesson,
+                })),
+                ...(unit.specialSundays ?? []).map((special) => ({
+                  kind: "SPECIAL" as const,
+                  sundayDate: special.sundayDate,
+                  special,
+                })),
+              ]
+                .sort((a, b) => a.sundayDate.localeCompare(b.sundayDate))
+                .map((entry) => {
+                  if (entry.kind === "SPECIAL") {
+                    const sp = entry.special;
+                    const isFree = sp.mode === "FREE";
+                    const isMyTurn = Boolean(isFree && currentUserId && sp.assignedTeacherId === currentUserId);
+                    return (
+                      <li
+                        key={`special-${sp.id}`}
+                        className={`rounded-2xl border p-3.5 ${
+                          isMyTurn
+                            ? "border-primary/60 bg-tint/40"
+                            : isFree
+                              ? "border-tint-border bg-tint/20"
+                              : "border-dashed border-border bg-bg/70"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className={`text-xs font-bold ${isFree ? "text-primary" : "text-fg-muted"}`}>
+                              {isFree ? "Clase libre" : "Sin clase (N/A)"}
+                            </p>
+                            {isMyTurn ? (
+                              <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-bold text-white">
+                                Tu turno
+                              </span>
+                            ) : isFree && sp.assignedTeacherName ? (
+                              <span className="rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-fg-muted">
+                                Prof. {sp.assignedTeacherName}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="shrink-0 text-xs font-medium tabular-nums text-fg-muted">
+                            Dom {formatSantiagoDate(sp.sundayDate)}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-sm font-bold leading-snug text-fg">
+                          {sp.note || (isFree ? "Domingo libre sin lección del cuadernillo" : "Domingo sin Escuela Dominical")}
+                        </p>
+                      </li>
+                    );
+                  }
+
+                  const lesson = entry.lesson;
+                  const isMyTurn = Boolean(currentUserId && lesson.assignedTeacherId === currentUserId);
+                  return (
+                    <li
+                      key={lesson.id}
+                      className={`rounded-2xl border p-3.5 ${
+                        isMyTurn ? "border-primary/60 bg-tint/40" : "border-border bg-bg"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-xs font-bold text-primary">Lección {lesson.lessonNumber}</p>
+                          {isMyTurn ? (
+                            <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-bold text-white">
+                              Tu turno
+                            </span>
+                          ) : lesson.assignedTeacherName ? (
+                            <span className="rounded-full border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-fg-muted">
+                              Prof. {lesson.assignedTeacherName}
+                            </span>
+                          ) : null}
+                        </div>
+                        {lesson.classSundayDate && (
+                          <span className="shrink-0 text-xs font-medium tabular-nums text-fg-muted">
+                            Dom {formatSantiagoDate(lesson.classSundayDate)}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-1.5 text-sm font-bold leading-snug text-fg">
+                        {lesson.title || `Lección ${lesson.lessonNumber}`}
                       </p>
-                    </div>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void openLesson(lesson.id, "content")}
-                        className="min-h-10 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-fg hover:border-primary/40"
-                      >
-                        Contenido
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openLesson(lesson.id, "tracking")}
-                        className="min-h-10 rounded-xl bg-tint px-3 text-xs font-semibold text-tint-text hover:opacity-90"
-                      >
-                        Seguimiento
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              ))}
+                      <p className="mt-0.5 text-xs text-fg-muted">
+                        {lesson.biblePassage || "Pendiente resumen para padres"}
+                      </p>
+
+                      <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void openLesson(lesson.id, "content")}
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-fg transition-colors hover:border-primary/40"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-fg-muted" />
+                          Contenido
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openLesson(lesson.id, "tracking")}
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-tint-border bg-tint px-3 text-xs font-semibold text-tint-text transition-colors hover:bg-tint-border/50"
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                          Seguimiento
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
             </ul>
+            )}
           </section>
-        ))
+          );
+        })
       )}
     </div>
   );

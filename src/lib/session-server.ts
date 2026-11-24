@@ -1,9 +1,9 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { findActiveSession, homePathForRole, sessionCookieName, type AuthUser, type Role } from "@/lib/auth";
+import { findActiveSession, hasAnyRole, homePathForRoles, sessionCookieName, type AuthUser, type Role } from "@/lib/auth";
 import { loadUserProfile, type UserProfile } from "@/lib/profile";
 
-export { homePathForRole };
+export { homePathForRoles };
 
 // Exclusivo para Server Components (usa next/headers). Route Handlers usan req: NextRequest.
 
@@ -23,8 +23,8 @@ export async function requireServerProfile(options: { allowedRoles?: Role[]; all
   const profile = await getServerProfile();
   if (!profile) redirect("/login");
   if (profile.status === "PENDING_ONBOARDING" && !options.allowOnboarding) redirect("/onboarding");
-  if (options.allowedRoles && !options.allowedRoles.includes(profile.role)) {
-    redirect(homePathForRole(profile.role));
+  if (options.allowedRoles && !hasAnyRole(profile, options.allowedRoles)) {
+    redirect(homePathForRoles(profile.roles));
   }
   return profile;
 }

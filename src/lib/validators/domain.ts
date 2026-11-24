@@ -12,7 +12,22 @@ import {
 
 // Esquemas compartidos de clases, alumnos, unidades, lecciones y asistencia (docs/03-seguridad.md §7).
 
-export const relationshipSchema = optionalCleanString(2, 30, "Parentesco");
+export const RELATIONSHIP_OPTIONS = [
+  "Mamá",
+  "Papá",
+  "Abuelo/a",
+  "Tío/a",
+  "Hermano/a",
+  "Tutor/a",
+  "Otro",
+] as const;
+
+export type RelationshipOption = (typeof RELATIONSHIP_OPTIONS)[number];
+
+export const relationshipSchema = z.preprocess(
+  emptyToUndefined,
+  z.enum(RELATIONSHIP_OPTIONS, { error: "Selecciona un parentesco válido" }).optional(),
+);
 export const classNameSchema = cleanString(2, 60, "Nombre de clase");
 export const ageRangeSchema = optionalCleanString(2, 80, "Rango de edad");
 
@@ -63,6 +78,38 @@ export const studentSchema = z.object({
 export const unitTitleSchema = cleanString(3, 100, "Título de unidad");
 export const lessonTitleSchema = cleanString(3, 120, "Título de lección");
 export const biblePassageSchema = cleanString(3, 80, "Pasaje bíblico");
+
+const LESSON_TITLE_LOGISTICS_TAIL_RE =
+  /\s*[-–—|•·:;,]?\s*[\(\[]?\s*(?:tiempo\s+(?:de\s+(?:la\s+)?(?:clase|sesi[oó]n|enseñanza|lecci[oó]n)|estimado|sugerido)|duraci[oó]n(?:\s+estimada)?)\b[:\s-]*[^\n]*$/i;
+const LESSON_TITLE_PAREN_DURATION_RE = /\s*[\(\[]\s*\d{1,3}\s*(?:min(?:utos?)?|hrs?|horas?)\s*[\)\]]\s*$/i;
+const LESSON_TITLE_TOC_TAIL_RE = /(?:\.{2,}|\s{2,})\s*\d{1,3}\s*$/;
+
+/**
+ * Limpia un título de lección extraído de PDF/IA removiendo metadata logística
+ * (p. ej. "Tiempo de clase: 60 minutos", duración o cola de índice) y comillas envolventes.
+ */
+export function sanitizeExtractedLessonTitle(raw: string): string {
+  let cleaned = raw.replace(/\s+/g, " ").trim();
+  for (let pass = 0; pass < 3; pass++) {
+    const next = cleaned
+      .replace(LESSON_TITLE_LOGISTICS_TAIL_RE, "")
+      .replace(LESSON_TITLE_PAREN_DURATION_RE, "")
+      .replace(LESSON_TITLE_TOC_TAIL_RE, "")
+      .replace(/\s*[-–—|•·:;,]+\s*$/, "")
+      .trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+
+  const unwrapMatch =
+    cleaned.match(/^"([^"]+)"$/) ??
+    cleaned.match(/^“([^“”]+)”$/) ??
+    cleaned.match(/^«([^«»]+)»$/);
+  if (unwrapMatch) {
+    cleaned = unwrapMatch[1].trim();
+  }
+  return cleaned;
+}
 
 /** Resumen para padres: 1..20 párrafos limpios sin HTML/Markdown, suma total 50..2.500 chars. */
 export const parentSummarySchema = z

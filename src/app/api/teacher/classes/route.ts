@@ -4,13 +4,14 @@ import { db } from "@/db";
 import { students } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/http";
-import { listAccessibleClasses } from "@/lib/teacher";
+import { listAccessibleClasses, resolveTeacherScopeFromReq } from "@/lib/teacher";
 
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const auth = await requireAuth(req, { allowedRoles: ["TEACHER", "SUPER_ADMIN"] });
   if (!auth.ok) return auth.response;
 
-  const accessibleClasses = await listAccessibleClasses(auth.user);
+  const scope = resolveTeacherScopeFromReq(auth.user, req);
+  const accessibleClasses = await listAccessibleClasses(auth.user, scope);
   if (accessibleClasses.length === 0) {
     return NextResponse.json({ classes: [] });
   }

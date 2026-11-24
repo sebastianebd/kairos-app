@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import { headers } from "next/headers";
 import { SwRegister } from "@/components/pwa/SwRegister";
+import { ToastProvider } from "@/components/ui/ToastProvider";
 import "./globals.css";
 
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
@@ -36,7 +37,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="es-CL" className={jakarta.variable} data-nonce-applied={nonce ? "true" : "false"}>
       <body className="min-h-dvh antialiased">
         <SwRegister />
-        {children}
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

@@ -3,5 +3,9 @@ import { requireServerProfile } from "@/lib/session-server";
 
 export default async function ParentLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireServerProfile({ allowedRoles: ["PARENT"] });
-  return <AppShell role={profile.role}>{children}</AppShell>;
+  return (
+    <AppShell activeMode="PARENT" roles={profile.roles}>
+      {children}
+    </AppShell>
+  );
 }

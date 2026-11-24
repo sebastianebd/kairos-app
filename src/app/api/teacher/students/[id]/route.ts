@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { classes, students } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { jsonError, withErrorHandling } from "@/lib/http";
-import { assertTeacherClassAccess } from "@/lib/teacher";
+import { assertTeacherClassAccess, resolveTeacherScopeFromReq } from "@/lib/teacher";
 import { computeAgeYears } from "@/lib/teacher-rules";
 import { todayInSantiago } from "@/lib/timezone";
 import { uuidV4Schema } from "@/lib/validators";
@@ -39,7 +39,8 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
 
   if (!row) return jsonError(404, "Alumno no encontrado");
 
-  const access = await assertTeacherClassAccess(auth.user, row.classId);
+  const scope = resolveTeacherScopeFromReq(auth.user, req);
+  const access = await assertTeacherClassAccess(auth.user, row.classId, scope);
   if (!access.ok) return access.response;
 
   return NextResponse.json({

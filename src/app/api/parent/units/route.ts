@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { classes, lessonCompletions, lessonViews, lessons, units, users } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
 import { jsonError, withErrorHandling } from "@/lib/http";
-import { getEligibleChildrenForUnit, isLessonUnlockedForParent, loadParentAccessContext } from "@/lib/parent";
+import { getEligibleChildrenForUnit, isLessonAvailableForParent, loadParentAccessContext } from "@/lib/parent";
 
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const auth = await requireAuth(req, { allowedRoles: ["PARENT"] });
@@ -62,6 +62,8 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
             lessonNumber: lessons.lessonNumber,
             title: lessons.title,
             biblePassage: lessons.biblePassage,
+            parentSummary: lessons.parentSummary,
+            reinforcementQuestions: lessons.reinforcementQuestions,
             classSundayDate: lessons.classSundayDate,
             unlockAt: lessons.unlockAt,
             scheduleStatus: lessons.scheduleStatus,
@@ -108,6 +110,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
 
   const unitMap = new Map(visibleUnits.map((u) => [u.id, u]));
   const lessonsByUnit = new Map<string, unknown[]>();
+  const unlockedCountByUnit = new Map<string, number>();
 
   for (const l of unitLessons) {
     const parentUnit = unitMap.get(l.unitId);
@@ -116,7 +119,10 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     const eligibleIdSet = new Set(eligibleChildren.map((c) => c.id));
     const childNameById = new Map(eligibleChildren.map((c) => [c.id, c.fullName]));
 
-    const unlocked = isLessonUnlockedForParent(l, now);
+    const unlocked = isLessonAvailableForParent(l, now);
+    if (unlocked) {
+      unlockedCountByUnit.set(l.unitId, (unlockedCountByUnit.get(l.unitId) ?? 0) + 1);
+    }
     const view = unlocked ? viewsByLesson.get(l.id) ?? null : null;
     const completions = unlocked
       ? (completionsByLesson.get(l.id) ?? [])
@@ -171,6 +177,33 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     }
   }
 
+  const payloadUnits = visibleUnits.map((u) => {
+    const eligible = getEligibleChildrenForUnit(ctx, u);
+    const unitLessons = lessonsByUnit.get(u.id) ?? [];
+    const unlockedCount = unlockedCountByUnit.get(u.id) ?? 0;
+    return {
+      id: u.id,
+      classId: u.classId,
+      className: u.className,
+      orderNumber: u.orderNumber,
+      title: u.title,
+      status: u.status,
+      eligibleChildren: eligible.map((c) => ({ id: c.id, fullName: c.fullName })),
+      lessons: unitLessons,
+      _unlockedCount: unlockedCount,
+    };
+  });
+
+  // Prioriza unidades ACTIVE ya en curso (con lecciones desbloqueadas) sobre próximas ACTIVE (0 desbloqueadas) e historial.
+  payloadUnits.sort((a, b) => {
+    const rank = (u: typeof a) => (u.status === "ACTIVE" ? (u._unlockedCount > 0 ? 0 : 1) : 2);
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (ra === 1) return a.orderNumber - b.orderNumber;
+    return b.orderNumber - a.orderNumber;
+  });
+
   return NextResponse.json({
     children: ctx.activeChildren.map((c) => ({
       id: c.id,
@@ -180,18 +213,6 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
       relationship: c.relationship,
     })),
     classes: Array.from(visibleClassesMap.values()),
-    units: visibleUnits.map((u) => {
-      const eligible = getEligibleChildrenForUnit(ctx, u);
-      return {
-        id: u.id,
-        classId: u.classId,
-        className: u.className,
-        orderNumber: u.orderNumber,
-        title: u.title,
-        status: u.status,
-        eligibleChildren: eligible.map((c) => ({ id: c.id, fullName: c.fullName })),
-        lessons: lessonsByUnit.get(u.id) ?? [],
-      };
-    }),
+    units: payloadUnits.map(({ _unlockedCount: _ignored, ...rest }) => rest),
   });
 });

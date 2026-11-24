@@ -2,8 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
-import { requireAuth } from "@/lib/auth";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
+import { normalizeRoles, requireAuth, type Role } from "@/lib/auth";
 import { parseBody, withErrorHandling } from "@/lib/http";
 import { onboardingSchema } from "@/lib/validators";
 
@@ -31,7 +31,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
         fullName: users.fullName,
         email: users.email,
         phone: users.phone,
-        role: users.role,
+        roles: users.roles,
         status: users.status,
       });
 
@@ -40,14 +40,14 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: actorRoleFor(auth.user, { area: "auth" }),
         action: "ONBOARDING_COMPLETED",
         entityType: "user",
         entityId: auth.user.id,
       },
       tx,
     );
-    return row;
+    return { ...row, roles: normalizeRoles(row.roles as Role[]) };
   });
 
   if (!updated) {

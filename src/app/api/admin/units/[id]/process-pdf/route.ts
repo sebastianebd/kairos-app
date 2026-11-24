@@ -1,10 +1,11 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, gt } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { lessons, units } from "@/db/schema";
 import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling } from "@/lib/http";
+import { extractUnitTitlesWithGemini } from "@/lib/gemini";
 import { extractAndSplitUnitPdf, hasPdfMagicBytes } from "@/lib/pdf";
 import { MAX_PDF_BYTES, storage } from "@/lib/storage";
 import { processPdfSchema, uuidV4Schema } from "@/lib/validators";
@@ -27,7 +28,7 @@ export const POST = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =>
     return jsonError(409, "Solo se puede procesar el PDF de unidades en borrador");
   }
 
-  const { storageKey } = parsed.data;
+  const { storageKey, lessonCount } = parsed.data;
   if (!storageKey.startsWith(`units/${unit.classId}/`)) {
     return jsonError(400, "La ruta del PDF no corresponde a la clase de la unidad");
   }
@@ -51,13 +52,27 @@ export const POST = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =>
     return jsonError(400, "El archivo subido no es un PDF válido (%PDF- ausente)");
   }
 
-  // 3. Extraer texto con `unpdf` y dividir en 14 borradores editables.
+  // 3. Extraer texto con `unpdf` y dividir en N (1..52) borradores editables.
   let extracted: Awaited<ReturnType<typeof extractAndSplitUnitPdf>>;
   try {
-    extracted = await extractAndSplitUnitPdf(buffer);
+    extracted = await extractAndSplitUnitPdf(buffer, lessonCount);
   } catch {
     await storage.removeObject(storageKey);
     return jsonError(400, "No se pudo leer el PDF (puede estar dañado o protegido con contraseña)");
+  }
+
+  // Apoyo opcional con Gemini para extraer los N títulos reales del PDF (no bloqueante si falla/429).
+  let geminiTitlesExtracted = false;
+  if (!extracted.scannedWarning && extracted.fullText && process.env.GEMINI_API_KEY) {
+    try {
+      const titles = await extractUnitTitlesWithGemini(extracted.fullText, { lessonCount });
+      for (let i = 0; i < extracted.drafts.length && i < titles.length; i += 1) {
+        extracted.drafts[i].title = titles[i];
+      }
+      geminiTitlesExtracted = true;
+    } catch {
+      // Mantiene títulos detectados por unpdf si Gemini no responde o supera cuota.
+    }
   }
   const previousStorageKey = unit.pdfStorageKey;
 
@@ -67,29 +82,43 @@ export const POST = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =>
     const existingLessons = await tx.select().from(lessons).where(eq(lessons.unitId, id));
     const existingByNum = new Map(existingLessons.map((l) => [l.lessonNumber, l]));
 
+    if (existingLessons.some((l) => l.lessonNumber > lessonCount)) {
+      await tx.delete(lessons).where(and(eq(lessons.unitId, id), gt(lessons.lessonNumber, lessonCount)));
+    }
+
     for (const draft of extracted.drafts) {
       const prev = existingByNum.get(draft.lessonNumber);
+      const persistedSource = draft.rawText ? draft.rawText.slice(0, 40000) : null;
       if (!prev) {
         await tx.insert(lessons).values({
           unitId: id,
           lessonNumber: draft.lessonNumber,
           title: draft.title.slice(0, 120),
+          sourceText: persistedSource,
           scheduleStatus: "SCHEDULED",
         });
-      } else if (!prev.title) {
-        await tx.update(lessons).set({ title: draft.title.slice(0, 120) }).where(eq(lessons.id, prev.id));
+      } else {
+        const nextTitle =
+          !prev.title || geminiTitlesExtracted || /^Lección \d+$/.test(prev.title)
+            ? draft.title.slice(0, 120)
+            : prev.title;
+        await tx
+          .update(lessons)
+          .set({ title: nextTitle, sourceText: persistedSource })
+          .where(eq(lessons.id, prev.id));
       }
     }
 
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: "SUPER_ADMIN",
         action: "UNIT_PDF_UPLOAD",
         entityType: "unit",
         entityId: id,
         details: {
           storageKey,
+          lessonCount,
           totalPages: extracted.totalPages,
           scannedWarning: extracted.scannedWarning,
           replacedPrevious: Boolean(previousStorageKey),

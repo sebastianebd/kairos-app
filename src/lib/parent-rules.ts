@@ -13,7 +13,7 @@ export type ParentAccessContext = {
   allAccessibleClassIds: Set<string>;
 };
 
-/** Regla de desbloqueo de lección para padres (docs/03-seguridad.md §4.1). */
+/** Regla de desbloqueo por calendario para padres (docs/03-seguridad.md §4.1). */
 export function isLessonUnlockedForParent(
   lesson: { scheduleStatus: string; unlockAt: Date | null },
   now: Date = new Date(),
@@ -23,6 +23,36 @@ export function isLessonUnlockedForParent(
     return now.getTime() >= lesson.unlockAt.getTime();
   }
   return false;
+}
+
+/** Indica si el material para padres de la lección ya fue generado/completado. */
+export function hasReadyParentMaterial(lesson: {
+  biblePassage?: string | null;
+  parentSummary?: string[] | null;
+  reinforcementQuestions?: string[] | null;
+}): boolean {
+  return (
+    typeof lesson.biblePassage === "string" &&
+    lesson.biblePassage.trim().length >= 3 &&
+    Array.isArray(lesson.parentSummary) &&
+    lesson.parentSummary.length >= 1 &&
+    Array.isArray(lesson.reinforcementQuestions) &&
+    lesson.reinforcementQuestions.length >= 2
+  );
+}
+
+/** Disponibilidad real para padres: fecha desbloqueada Y material para familias listo. */
+export function isLessonAvailableForParent(
+  lesson: {
+    scheduleStatus: string;
+    unlockAt: Date | null;
+    biblePassage?: string | null;
+    parentSummary?: string[] | null;
+    reinforcementQuestions?: string[] | null;
+  },
+  now: Date = new Date(),
+): boolean {
+  return isLessonUnlockedForParent(lesson, now) && hasReadyParentMaterial(lesson);
 }
 
 /** Retorna los hijos ACTIVE elegibles para una unidad según su clase y estado (`ACTIVE` vs `FINISHED`). */

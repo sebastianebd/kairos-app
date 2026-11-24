@@ -4,7 +4,10 @@ import { Bell, BellOff, CheckCircle2, LogOut, Smartphone } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { InstallGuideModal } from "@/components/pwa/InstallGuideModal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useToast } from "@/components/ui/ToastProvider";
 import type { UserProfile } from "@/lib/profile";
+import { ROLE_DISPLAY_LABELS } from "@/lib/role-labels";
 import {
   detectPushEnvironment,
   disableBrowserPush,
@@ -15,8 +18,8 @@ import {
 import { formatRutForInput } from "@/lib/rut";
 
 const ROLE_LABELS = {
-  SUPER_ADMIN: "Super Administrador",
-  TEACHER: "Profesor",
+  SUPER_ADMIN: ROLE_DISPLAY_LABELS.SUPER_ADMIN,
+  TEACHER: ROLE_DISPLAY_LABELS.TEACHER,
   PARENT: "Padre / Madre / Tutor",
 } as const;
 
@@ -24,11 +27,12 @@ export function ProfileView({ profile }: { profile: UserProfile }) {
   const router = useRouter();
   const [guideOpen, setGuideOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
+  const toast = useToast();
   const [pushEnv, setPushEnv] = useState<PushEnvironment>("unsupported");
   const [pushActiveHere, setPushActiveHere] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
-  const [pushNotice, setPushNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const env = detectPushEnvironment();
@@ -48,17 +52,16 @@ export function ProfileView({ profile }: { profile: UserProfile }) {
 
   async function handleEnablePush() {
     setPushBusy(true);
-    setPushNotice(null);
     try {
       const res = await enableBrowserPush();
       if (res.ok) {
         setPushActiveHere(true);
-        setPushNotice("Notificaciones activadas en este dispositivo.");
+        toast.success("Notificaciones activadas en este dispositivo.");
       } else {
-        setPushNotice(res.message);
+        toast.info(res.message);
       }
     } catch {
-      setPushNotice("No se pudieron activar las notificaciones en este dispositivo.");
+      toast.error("No se pudieron activar las notificaciones en este dispositivo.");
     } finally {
       setPushBusy(false);
     }
@@ -66,17 +69,16 @@ export function ProfileView({ profile }: { profile: UserProfile }) {
 
   async function handleDisablePush() {
     setPushBusy(true);
-    setPushNotice(null);
     try {
       const res = await disableBrowserPush();
       if (res.ok) {
         setPushActiveHere(false);
-        setPushNotice("Notificaciones desactivadas en este navegador.");
+        toast.success("Notificaciones desactivadas en este navegador.");
       } else {
-        setPushNotice(res.error ?? "Error al desactivar notificaciones.");
+        toast.error(res.error ?? "Error al desactivar notificaciones.");
       }
     } catch {
-      setPushNotice("No se pudieron desactivar las notificaciones en este dispositivo.");
+      toast.error("No se pudieron desactivar las notificaciones en este dispositivo.");
     } finally {
       setPushBusy(false);
     }
@@ -134,13 +136,15 @@ export function ProfileView({ profile }: { profile: UserProfile }) {
             </div>
           )}
           <div className="flex justify-between gap-4">
-            <dt className="text-fg-muted">Rol</dt>
-            <dd className="font-semibold text-primary">{ROLE_LABELS[profile.role]}</dd>
+            <dt className="text-fg-muted">{profile.roles.length > 1 ? "Roles" : "Rol"}</dt>
+            <dd className="text-right font-semibold text-primary">
+              {profile.roles.map((r) => ROLE_LABELS[r]).join(" · ")}
+            </dd>
           </div>
         </dl>
       </section>
 
-      {profile.role === "PARENT" && (
+      {profile.roles.includes("PARENT") && (
         <section className="rounded-2xl border border-border bg-surface p-5">
           <h2 className="text-base font-bold text-fg">Hijos vinculados</h2>
           {profile.children.length === 0 ? (
@@ -170,7 +174,7 @@ export function ProfileView({ profile }: { profile: UserProfile }) {
         </section>
       )}
 
-      {(profile.role === "TEACHER" || (profile.role === "SUPER_ADMIN" && profile.classes.length > 0)) && (
+      {profile.roles.includes("TEACHER") && (
         <section className="rounded-2xl border border-border bg-surface p-5">
           <h2 className="text-base font-bold text-fg">Mis clases</h2>
           {profile.classes.length === 0 ? (
@@ -236,20 +240,31 @@ export function ProfileView({ profile }: { profile: UserProfile }) {
             </p>
           </div>
         )}
-
-        {pushNotice && <p className="rounded-xl bg-bg px-3 py-2 text-xs text-fg">{pushNotice}</p>}
       </section>
 
       <button
         type="button"
         disabled={loggingOut}
-        onClick={() => void handleLogout()}
+        onClick={() => setLogoutConfirmOpen(true)}
         className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-danger/30 bg-danger-bg px-4 font-semibold text-danger hover:bg-danger/10 disabled:opacity-60"
       >
         <LogOut className="h-4 w-4" /> Cerrar sesión
       </button>
 
       <InstallGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        title="¿Cerrar sesión en este dispositivo?"
+        description="Se cerrará tu sesión actual y se desactivarán las notificaciones push locales hasta que vuelvas a ingresar."
+        confirmLabel="Sí, cerrar sesión"
+        variant="danger"
+        busy={loggingOut}
+        onClose={() => setLogoutConfirmOpen(false)}
+        onConfirm={async () => {
+          await handleLogout();
+        }}
+      />
     </div>
   );
 }

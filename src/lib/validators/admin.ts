@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeRoles } from "@/lib/roles";
 import {
   emailSchema,
   emptyToUndefined,
@@ -23,19 +24,26 @@ export const userRoleSchema = z.enum(["SUPER_ADMIN", "TEACHER", "PARENT"], {
   error: "Rol inválido",
 });
 
+export const userRolesSchema = z
+  .array(userRoleSchema, { error: "Debes seleccionar al menos un rol" })
+  .min(1, "Debes seleccionar al menos un rol")
+  .max(3, "Máximo 3 roles permitidos")
+  .refine((arr) => new Set(arr).size === arr.length, "No se permiten roles duplicados")
+  .transform((arr) => normalizeRoles(arr));
+
 export const adminCreateUserSchema = z.object({
   rut: rutSchema,
   fullName: fullNameSchema,
   email: emailSchema,
   phone: phoneSchema,
-  role: userRoleSchema,
+  roles: userRolesSchema,
 });
 
 export const adminUpdateUserSchema = z.object({
   fullName: fullNameSchema.optional(),
   email: emailSchema.optional(),
   phone: phoneSchema.nullable().optional(),
-  role: userRoleSchema.optional(),
+  roles: userRolesSchema.optional(),
   status: z.enum(["PENDING_ONBOARDING", "ACTIVE", "INACTIVE"]).optional(),
 });
 

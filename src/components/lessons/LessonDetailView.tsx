@@ -1,18 +1,24 @@
 "use client";
 
-import { ArrowLeft, BookOpenText, CheckCircle2, Eye, HelpCircle, RotateCcw } from "lucide-react";
+import { ArrowLeft, BookOpenText, CheckCircle2, ChevronDown, Clock, HelpCircle, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useToast } from "@/components/ui/ToastProvider";
 import { formatSantiagoDate, formatSantiagoDateTime } from "@/lib/timezone";
 import { CompleteModal } from "./CompleteModal";
 import type { ParentLessonChildState, ParentLessonDetail } from "./types";
 
 export function LessonDetailView({ lessonId }: { lessonId: string }) {
+  const toast = useToast();
   const [lesson, setLesson] = useState<ParentLessonDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [modalMode, setModalMode] = useState<"complete" | "uncomplete" | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [expandedChildIds, setExpandedChildIds] = useState<Record<string, boolean>>({});
+
+  function toggleChildDetails(childId: string) {
+    setExpandedChildIds((prev) => ({ ...prev, [childId]: !prev[childId] }));
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +67,7 @@ export function LessonDetailView({ lessonId }: { lessonId: string }) {
     }
 
     setLesson({ ...lesson, eligibleChildren: body.eligibleChildren });
-    setNotice(
+    toast.success(
       modalMode === "complete"
         ? "Lección marcada como completada en casa."
         : "Lección devuelta a estado pendiente.",
@@ -84,7 +90,7 @@ export function LessonDetailView({ lessonId }: { lessonId: string }) {
       <section className="rounded-2xl border border-border bg-surface p-5">
         <p className="text-sm font-semibold text-danger">{error ?? "Lección no disponible"}</p>
         <Link
-          href="/"
+          href="/lecciones"
           className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold text-fg hover:bg-bg"
         >
           <ArrowLeft className="h-4 w-4" /> Volver a unidades
@@ -95,11 +101,12 @@ export function LessonDetailView({ lessonId }: { lessonId: string }) {
 
   const hasPending = lesson.eligibleChildren.some((c) => !c.completed);
   const hasCompleted = lesson.eligibleChildren.some((c) => c.completed);
+  const showChildName = lesson.eligibleChildren.length > 1;
 
   return (
     <div className="space-y-4">
       <Link
-        href="/"
+        href="/lecciones"
         className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-semibold text-primary hover:bg-tint"
       >
         <ArrowLeft className="h-4 w-4" /> Volver a unidades
@@ -146,37 +153,64 @@ export function LessonDetailView({ lessonId }: { lessonId: string }) {
       </section>
 
       <section className="space-y-3 rounded-2xl border border-border bg-surface p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-muted">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Eye className="h-4 w-4 text-primary" />
-            Vista el {formatSantiagoDateTime(lesson.view.firstViewedAt)}
-          </span>
-        </div>
-
         <ul className="space-y-2">
-          {lesson.eligibleChildren.map((child) => (
-            <li
-              key={child.id}
-              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
-                child.completed
-                  ? "border-success/30 bg-success-bg text-success"
-                  : "border-border bg-bg text-fg-muted"
-              }`}
-            >
-              <span className="font-bold">{child.fullName}</span>
-              {child.completed ? (
-                <span className="inline-flex items-center gap-1 font-semibold">
-                  <CheckCircle2 className="h-4 w-4" /> Completada por {child.completedByName}
-                  {child.completedAt ? ` · ${formatSantiagoDateTime(child.completedAt)}` : ""}
-                </span>
-              ) : (
-                <span>Pendiente de reforzar en casa</span>
-              )}
-            </li>
-          ))}
+          {lesson.eligibleChildren.map((child) => {
+            const isExpanded = Boolean(expandedChildIds[child.id]);
+            return (
+              <li
+                key={child.id}
+                className={`rounded-xl border text-xs transition-colors ${
+                  child.completed
+                    ? "border-success/30 bg-success-bg text-success"
+                    : "border-border bg-bg text-fg-muted"
+                }`}
+              >
+                {child.completed ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleChildDetails(child.id)}
+                      className="flex min-h-10 w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                    >
+                      {showChildName ? <span className="truncate font-bold">{child.fullName}</span> : <span />}
+                      <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>Completada</span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                            isExpanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </span>
+                    </button>
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                        isExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <p className="border-t border-success/15 px-3.5 py-2 text-right text-[11px] tabular-nums opacity-85">
+                          Por {child.completedByName}
+                          {child.completedAt ? ` · ${formatSantiagoDateTime(child.completedAt)}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex min-h-10 items-center justify-between gap-2 px-3.5 py-2.5">
+                    {showChildName ? <span className="truncate font-bold">{child.fullName}</span> : <span />}
+                    <span className="inline-flex shrink-0 items-center gap-1.5 font-medium">
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      <span>Pendiente</span>
+                      <span aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                    </span>
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
-
-        {notice && <p className="rounded-xl bg-success-bg px-3.5 py-2.5 text-xs font-semibold text-success">{notice}</p>}
 
         <div className="flex flex-col gap-2 pt-1 sm:flex-row">
           {hasPending && (

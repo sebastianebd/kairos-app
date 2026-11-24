@@ -46,6 +46,7 @@ export type TeacherAttendanceResponse = {
     editDeadlineYmd: string | null;
     withinTeacherWindow: boolean;
     canEdit: boolean;
+    specialSundayNotice?: { mode: "NA" | "FREE"; note: string | null } | null;
     records: AttendanceStudentRow[];
   } | null;
   studentHistory: {
@@ -83,7 +84,18 @@ export type TeacherLessonItem = {
   reinforcementQuestions: string[];
   classSundayDate: string | null;
   unlockAt: string | null;
+  assignedTeacherId: string | null;
+  assignedTeacherName: string | null;
   scheduleStatus: string;
+};
+
+export type TeacherSpecialSundayItem = {
+  id: string;
+  sundayDate: string;
+  mode: "NA" | "FREE";
+  assignedTeacherId: string | null;
+  assignedTeacherName: string | null;
+  note: string | null;
 };
 
 export type TeacherUnitItem = {
@@ -96,6 +108,7 @@ export type TeacherUnitItem = {
   hasPdf: boolean;
   createdAt: string;
   lessons: TeacherLessonItem[];
+  specialSundays?: TeacherSpecialSundayItem[];
 };
 
 export type TeacherLessonTrackingResponse = {
@@ -133,7 +146,7 @@ export type TeacherLessonTrackingResponse = {
 };
 
 export type TeacherModuleProps = {
-  userRole: Role;
+  scope?: "assigned" | "all";
 };
 
 export type { KpiSummary };

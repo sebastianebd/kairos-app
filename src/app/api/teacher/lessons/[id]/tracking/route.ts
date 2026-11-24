@@ -12,9 +12,10 @@ import {
   users,
 } from "@/db/schema";
 import { requireAuth } from "@/lib/auth";
+import { userHasRoleSql } from "@/lib/db-roles";
 import { jsonError, withErrorHandling } from "@/lib/http";
 import { computePercentage } from "@/lib/kpi-math";
-import { assertTeacherClassAccess } from "@/lib/teacher";
+import { assertTeacherClassAccess, resolveTeacherScopeFromReq } from "@/lib/teacher";
 import { uuidV4Schema } from "@/lib/validators";
 
 type RouteCtx = { params: Promise<{ id: string }> };
@@ -46,7 +47,8 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
     return jsonError(403, "El seguimiento solo está disponible para unidades publicadas");
   }
 
-  const access = await assertTeacherClassAccess(auth.user, row.unit.classId);
+  const scope = resolveTeacherScopeFromReq(auth.user, req);
+  const access = await assertTeacherClassAccess(auth.user, row.unit.classId, scope);
   if (!access.ok) return access.response;
 
   const activeStudents = await db
@@ -75,7 +77,7 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
               and(
                 inArray(parentStudents.studentId, studentIds),
                 eq(users.status, "ACTIVE"),
-                eq(users.role, "PARENT"),
+                userHasRoleSql(users.roles, "PARENT"),
               ),
             )
             .orderBy(asc(users.fullName)),
@@ -153,6 +155,14 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
   const completionExpected = studentsTracking.filter((s) => s.hasActiveParent).length;
   const completionDone = studentsTracking.filter((s) => s.hasActiveParent && s.completed).length;
 
+  const [assignedTeacherRow] = row.lesson.assignedTeacherId
+    ? await db
+        .select({ fullName: users.fullName })
+        .from(users)
+        .where(eq(users.id, row.lesson.assignedTeacherId))
+        .limit(1)
+    : [];
+
   return NextResponse.json({
     lesson: {
       id: row.lesson.id,
@@ -169,6 +179,8 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
       reinforcementQuestions: row.lesson.reinforcementQuestions ?? [],
       classSundayDate: row.lesson.classSundayDate,
       unlockAt: row.lesson.unlockAt,
+      assignedTeacherId: row.lesson.assignedTeacherId,
+      assignedTeacherName: assignedTeacherRow?.fullName ?? null,
       scheduleStatus: row.lesson.scheduleStatus,
     },
     kpis: {

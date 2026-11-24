@@ -1,18 +1,10 @@
 import { redirect } from "next/navigation";
-import { AppShell } from "@/components/layout/AppShell";
-import { ParentHomeView } from "@/components/lessons/ParentHomeView";
-import { getServerProfile, homePathForRole } from "@/lib/session-server";
+import { getServerSessionUser, homePathForRoles } from "@/lib/session-server";
 
-// Despachador servidor por rol (docs/04-codificacion.md §4 Hito 1).
+// Despachador puro por jerarquía de roles: SUPER_ADMIN -> /admin, TEACHER -> /profesor/asistencia, PARENT -> /lecciones.
 export default async function HomePage() {
-  const profile = await getServerProfile();
-  if (!profile) redirect("/login");
-  if (profile.status === "PENDING_ONBOARDING") redirect("/onboarding");
-  if (profile.role !== "PARENT") redirect(homePathForRole(profile.role));
-
-  return (
-    <AppShell role={profile.role}>
-      <ParentHomeView profile={profile} />
-    </AppShell>
-  );
+  const user = await getServerSessionUser();
+  if (!user) redirect("/login");
+  if (user.status === "PENDING_ONBOARDING") redirect("/onboarding");
+  redirect(homePathForRoles(user.roles));
 }

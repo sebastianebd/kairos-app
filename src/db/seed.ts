@@ -21,8 +21,8 @@ async function main() {
   try {
     await client.begin(async (tx) => {
       await tx`
-        INSERT INTO users (rut, full_name, email, role, status, onboarded_at)
-        VALUES (${rut}, ${SEED_ADMIN_NAME.trim()}, ${email}, 'SUPER_ADMIN', 'ACTIVE', now())
+        INSERT INTO users (rut, full_name, email, roles, status, onboarded_at)
+        VALUES (${rut}, ${SEED_ADMIN_NAME.trim()}, ${email}, ARRAY['SUPER_ADMIN']::text[], 'ACTIVE', now())
         ON CONFLICT DO NOTHING`;
       await tx`
         INSERT INTO classes (name)

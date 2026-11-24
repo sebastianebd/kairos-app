@@ -25,7 +25,7 @@ export const POST = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =>
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: "SUPER_ADMIN",
         action: "SESSION_REVOKED",
         entityType: "user",
         entityId: id,

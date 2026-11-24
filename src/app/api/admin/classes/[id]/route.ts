@@ -2,8 +2,8 @@ import { eq, inArray } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { classes, classTeachers, users } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
-import { requireAuth } from "@/lib/auth";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
+import { hasRole, requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling } from "@/lib/http";
 import { adminUpdateClassSchema, uuidV4Schema } from "@/lib/validators";
 
@@ -34,12 +34,12 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
 
   if (teacherIds && teacherIds.length > 0) {
     const valid = await db
-      .select({ id: users.id, role: users.role, status: users.status })
+      .select({ id: users.id, roles: users.roles, status: users.status })
       .from(users)
       .where(inArray(users.id, teacherIds));
     if (
       valid.length !== teacherIds.length ||
-      valid.some((u) => u.status === "INACTIVE" || (u.role !== "TEACHER" && u.role !== "SUPER_ADMIN"))
+      valid.some((u) => u.status === "INACTIVE" || !hasRole({ roles: u.roles }, "TEACHER"))
     ) {
       return jsonError(400, "Profesores asignados inválidos o inactivos");
     }
@@ -61,7 +61,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: actorRoleFor(auth.user, { area: "admin" }),
         action: "CLASS_UPDATE",
         entityType: "class",
         entityId: id,

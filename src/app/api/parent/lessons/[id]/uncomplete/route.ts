@@ -33,7 +33,7 @@ export const POST = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =>
       await recordAuditLog(
         {
           actorUserId: user.id,
-          actorRole: user.role,
+          actorRole: "PARENT",
           action: "LESSON_UNCOMPLETE",
           entityType: "lesson",
           entityId: lesson.id,

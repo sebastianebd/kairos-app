@@ -1,4 +1,5 @@
 import { extractText } from "unpdf";
+import { sanitizeExtractedLessonTitle } from "@/lib/validators";
 
 // Motor PDF exclusivo sobre `unpdf` (docs/02 §4.2, docs/03 §5.2, docs/05 §2.4).
 
@@ -11,6 +12,7 @@ export type PdfLessonDraft = {
 export type PdfExtractionResult = {
   scannedWarning: boolean;
   totalPages: number;
+  fullText?: string;
   drafts: PdfLessonDraft[];
 };
 
@@ -35,19 +37,27 @@ type MatchHit = {
 const HEADING_RE = /^[ \t]*(?:lecci[oó]n|tema|clase)\s+(\d{1,2})\b[ \t.:–—-]*([^\n]*)$/gim;
 const TOC_PAGE_TAIL_RE = /(?:\.{2,}|\s{2,})\s*\d{1,3}\s*$/;
 
+export const DEFAULT_LESSON_COUNT = 14;
+export const MAX_LESSON_COUNT = 52;
+
 /**
- * Divide el texto plano del PDF en 14 borradores editables, saltando portada e índice
- * inicial (aunque el índice repita "Lección 1..14"). Si el PDF es escaneado o vacío,
- * retorna `scannedWarning: true` y 14 borradores vacíos sin lanzar excepción.
+ * Divide el texto plano del PDF en `lessonCount` (1..52, default 14) borradores editables,
+ * saltando portada e índice inicial. Si el PDF es escaneado o vacío,
+ * retorna `scannedWarning: true` y `lessonCount` borradores vacíos sin lanzar excepción.
  */
-export function splitUnitPdfTextInto14Drafts(rawPdfText: string, totalPages = 0): PdfExtractionResult {
+export function splitUnitPdfTextIntoDrafts(
+  rawPdfText: string,
+  totalPages = 0,
+  lessonCount = DEFAULT_LESSON_COUNT,
+): PdfExtractionResult {
+  const count = Math.max(1, Math.min(MAX_LESSON_COUNT, Math.trunc(lessonCount) || DEFAULT_LESSON_COUNT));
   const text = rawPdfText.replace(/\r\n/g, "\n").replace(/\u0000/g, "").trim();
 
   if (text.length < 50) {
     return {
       scannedWarning: true,
       totalPages,
-      drafts: Array.from({ length: 14 }, (_, i) => ({
+      drafts: Array.from({ length: count }, (_, i) => ({
         lessonNumber: i + 1,
         title: `Lección ${i + 1}`,
         rawText: "",
@@ -55,11 +65,11 @@ export function splitUnitPdfTextInto14Drafts(rawPdfText: string, totalPages = 0)
     };
   }
 
-  // Recopilar todos los posibles encabezados de Lección 1..14
+  // Recopilar todos los posibles encabezados de Lección 1..N
   const hits: MatchHit[] = [];
   for (const m of text.matchAll(HEADING_RE)) {
     const n = Number(m[1]);
-    if (n < 1 || n > 14 || m.index === undefined) continue;
+    if (n < 1 || n > count || m.index === undefined) continue;
     const rawTitle = (m[2] ?? "").trim();
     hits.push({
       lessonNumber: n,
@@ -104,12 +114,11 @@ export function splitUnitPdfTextInto14Drafts(rawPdfText: string, totalPages = 0)
     realByLesson.set(n, best);
   }
 
-  // Si logramos detectar al menos 4 encabezados reales de lección, cortamos cronológicamente desde allí
-  // (saltando portada e índice que preceden al primer encabezado real).
+  // Si logramos detectar suficientes encabezados reales de lección, cortamos cronológicamente desde allí.
   const ordered = Array.from(realByLesson.values()).sort((a, b) => a.index - b.index);
-  if (ordered.length >= 4) {
+  if (ordered.length >= Math.min(4, count)) {
     const drafts: PdfLessonDraft[] = [];
-    for (let n = 1; n <= 14; n++) {
+    for (let n = 1; n <= count; n++) {
       const idx = ordered.findIndex((h) => h.lessonNumber === n);
       if (idx === -1) {
         drafts.push({ lessonNumber: n, title: `Lección ${n}`, rawText: "" });
@@ -118,30 +127,38 @@ export function splitUnitPdfTextInto14Drafts(rawPdfText: string, totalPages = 0)
       const start = ordered[idx].index;
       const end = idx + 1 < ordered.length ? ordered[idx + 1].index : text.length;
       const slice = text.slice(start, end).trim();
-      const hint = ordered[idx].titleHint.replace(TOC_PAGE_TAIL_RE, "").trim();
+      const hint = sanitizeExtractedLessonTitle(ordered[idx].titleHint.replace(TOC_PAGE_TAIL_RE, ""));
       const title = hint.length >= 3 && hint.length <= 120 ? hint : `Lección ${n}`;
       drafts.push({ lessonNumber: n, title, rawText: slice });
     }
-    return { scannedWarning: false, totalPages, drafts };
+    return { scannedWarning: false, totalPages, fullText: text, drafts };
   }
 
-  // Fallback seguro si el PDF no usa "Lección N": dividir el texto en 14 bloques equitativos por párrafos.
+  // Fallback seguro si el PDF no usa "Lección N": dividir el texto en N bloques equitativos por párrafos.
   const paragraphs = text.split(/\n{2,}/).filter((p) => p.trim().length > 0);
-  const chunks = paragraphs.length >= 14 ? paragraphs : text.split("\n").filter((p) => p.trim().length > 0);
-  const perLesson = Math.max(1, Math.ceil(chunks.length / 14));
-  const drafts: PdfLessonDraft[] = Array.from({ length: 14 }, (_, i) => {
-    const part = chunks.slice(i * perLesson, i === 13 ? undefined : (i + 1) * perLesson).join("\n\n").trim();
+  const chunks = paragraphs.length >= count ? paragraphs : text.split("\n").filter((p) => p.trim().length > 0);
+  const perLesson = Math.max(1, Math.ceil(chunks.length / count));
+  const drafts: PdfLessonDraft[] = Array.from({ length: count }, (_, i) => {
+    const part = chunks.slice(i * perLesson, i === count - 1 ? undefined : (i + 1) * perLesson).join("\n\n").trim();
     return { lessonNumber: i + 1, title: `Lección ${i + 1}`, rawText: part };
   });
-  return { scannedWarning: false, totalPages, drafts };
+  return { scannedWarning: false, totalPages, fullText: text, drafts };
 }
 
-/** Valida `%PDF-`, extrae texto con `unpdf` y separa en 14 borradores editables. */
-export async function extractAndSplitUnitPdf(buffer: Buffer | Uint8Array): Promise<PdfExtractionResult> {
+/** Alias retrocompatible para 14 lecciones. */
+export function splitUnitPdfTextInto14Drafts(rawPdfText: string, totalPages = 0): PdfExtractionResult {
+  return splitUnitPdfTextIntoDrafts(rawPdfText, totalPages, DEFAULT_LESSON_COUNT);
+}
+
+/** Valida `%PDF-`, extrae texto con `unpdf` y separa en `lessonCount` borradores editables. */
+export async function extractAndSplitUnitPdf(
+  buffer: Buffer | Uint8Array,
+  lessonCount = DEFAULT_LESSON_COUNT,
+): Promise<PdfExtractionResult> {
   if (!hasPdfMagicBytes(buffer)) {
     throw new Error("El archivo no corresponde a un PDF válido (firma %PDF- ausente)");
   }
 
   const { totalPages, text } = await extractText(new Uint8Array(buffer), { mergePages: true });
-  return splitUnitPdfTextInto14Drafts(text ?? "", totalPages ?? 0);
+  return splitUnitPdfTextIntoDrafts(text ?? "", totalPages ?? 0, lessonCount);
 }

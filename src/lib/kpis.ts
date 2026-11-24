@@ -57,6 +57,9 @@ export async function calculateKpis(options: { classId?: string; classIds?: stri
       FROM lessons l
       JOIN units u ON u.id = l.unit_id
       WHERE u.status = 'ACTIVE' ${classFilterUnits}
+        AND l.bible_passage IS NOT NULL
+        AND jsonb_array_length(COALESCE(l.parent_summary, '[]'::jsonb)) >= 1
+        AND jsonb_array_length(COALESCE(l.reinforcement_questions, '[]'::jsonb)) >= 2
         AND (
           l.schedule_status = 'FORCE_UNLOCKED'
           OR (l.schedule_status = 'SCHEDULED' AND l.unlock_at IS NOT NULL AND l.unlock_at <= now())
@@ -67,7 +70,7 @@ export async function calculateKpis(options: { classId?: string; classIds?: stri
       FROM parent_students ps
       JOIN students s ON s.id = ps.student_id
       JOIN users p ON p.id = ps.parent_id
-      WHERE s.status = 'ACTIVE' AND p.status = 'ACTIVE' AND p.role = 'PARENT'
+      WHERE s.status = 'ACTIVE' AND p.status = 'ACTIVE' AND 'PARENT' = ANY(p.roles)
     ),
     pairs AS (
       SELECT ul.lesson_id, ap.parent_id
@@ -87,6 +90,9 @@ export async function calculateKpis(options: { classId?: string; classIds?: stri
       FROM lessons l
       JOIN units u ON u.id = l.unit_id
       WHERE u.status = 'ACTIVE' ${classFilterUnits}
+        AND l.bible_passage IS NOT NULL
+        AND jsonb_array_length(COALESCE(l.parent_summary, '[]'::jsonb)) >= 1
+        AND jsonb_array_length(COALESCE(l.reinforcement_questions, '[]'::jsonb)) >= 2
         AND (
           l.schedule_status = 'FORCE_UNLOCKED'
           OR (l.schedule_status = 'SCHEDULED' AND l.unlock_at IS NOT NULL AND l.unlock_at <= now())
@@ -97,7 +103,7 @@ export async function calculateKpis(options: { classId?: string; classIds?: stri
       FROM students s
       JOIN parent_students ps ON ps.student_id = s.id
       JOIN users p ON p.id = ps.parent_id
-      WHERE s.status = 'ACTIVE' AND p.status = 'ACTIVE' AND p.role = 'PARENT'
+      WHERE s.status = 'ACTIVE' AND p.status = 'ACTIVE' AND 'PARENT' = ANY(p.roles)
     ),
     pairs AS (
       SELECT ul.lesson_id, es.student_id

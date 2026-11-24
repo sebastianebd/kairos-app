@@ -8,6 +8,41 @@
       "when": 1794808958584,
       "tag": "0000_watery_maggott",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794871259678,
+      "tag": "0001_productive_franklin_richards",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794933301999,
+      "tag": "0002_curved_tenebrous",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794946930141,
+      "tag": "0003_tense_galactus",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794962808376,
+      "tag": "0004_absent_mister_fear",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795400000000,
+      "tag": "0005_multi_role_users",
+      "breakpoints": true
     }
   ]
 }

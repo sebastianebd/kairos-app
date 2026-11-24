@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { classes, classTeachers, parentStudents, students } from "@/db/schema";
-import type { AuthUser } from "@/lib/auth";
+import { hasRole, type AuthUser } from "@/lib/auth";
 
 export type LinkedChild = {
   id: string;
@@ -24,10 +24,10 @@ export type UserProfile = AuthUser & {
   classes: AssignedClass[];
 };
 
-/** Enriquece la sesión con hijos vinculados (PARENT) y clases asignadas (TEACHER / SUPER_ADMIN). */
+/** Enriquece la sesión con hijos vinculados (si tiene `PARENT`) y clases asignadas (si tiene `TEACHER`). */
 export async function loadUserProfile(user: AuthUser): Promise<UserProfile> {
   const [children, assigned] = await Promise.all([
-    user.role === "PARENT"
+    hasRole(user, "PARENT")
       ? db
           .select({
             id: students.id,
@@ -42,7 +42,7 @@ export async function loadUserProfile(user: AuthUser): Promise<UserProfile> {
           .innerJoin(classes, eq(students.classId, classes.id))
           .where(eq(parentStudents.parentId, user.id))
       : Promise.resolve([]),
-    user.role === "TEACHER" || user.role === "SUPER_ADMIN"
+    hasRole(user, "TEACHER")
       ? db
           .select({
             id: classes.id,

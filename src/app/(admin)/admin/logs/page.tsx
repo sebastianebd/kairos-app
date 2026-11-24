@@ -25,7 +25,7 @@ export default async function AdminLogsPage() {
       .orderBy(desc(auditLogs.createdAt))
       .limit(INITIAL_LIMIT),
     db.select({ count: sql<number>`count(*)::int` }).from(auditLogs),
-    db.select({ id: users.id, fullName: users.fullName, role: users.role }).from(users).orderBy(asc(users.fullName)),
+    db.select({ id: users.id, fullName: users.fullName, roles: users.roles }).from(users).orderBy(asc(users.fullName)),
   ]);
 
   const total = Number(totalRows[0]?.count ?? 0);

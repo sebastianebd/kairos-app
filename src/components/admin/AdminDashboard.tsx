@@ -1,6 +1,9 @@
 "use client";
 
-import { Baby, ClipboardList, FileText, GraduationCap, ScrollText, Users } from "lucide-react";
+import { CompactSelect } from "@/components/ui/CompactSelect";
+import { useToast } from "@/components/ui/ToastProvider";
+
+import { ClipboardList, ScrollText } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { KpiSummary } from "@/lib/kpis";
@@ -16,13 +19,12 @@ export function AdminDashboard({
   initialKpis: KpiSummary;
   classes: ClassOption[];
 }) {
+  const toast = useToast();
   const [selectedClass, setSelectedClass] = useState("");
   const [kpis, setKpis] = useState<KpiSummary>(initialKpis);
   const [loading, setLoading] = useState(false);
-  const [kpiError, setKpiError] = useState<string | null>(null);
 
   useEffect(() => {
-    setKpiError(null);
     if (!selectedClass) {
       setKpis(initialKpis);
       return;
@@ -36,7 +38,7 @@ export function AdminDashboard({
         if (!cancelled) setKpis(data.kpis);
       })
       .catch((err) => {
-        if (!cancelled) setKpiError(err instanceof Error ? err.message : "Error de conexión al cargar KPIs");
+        if (!cancelled) toast.error(err instanceof Error ? err.message : "Error de conexión al cargar KPIs");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -44,7 +46,7 @@ export function AdminDashboard({
     return () => {
       cancelled = true;
     };
-  }, [selectedClass, initialKpis]);
+  }, [selectedClass, initialKpis, toast]);
 
   const cards = [
     {
@@ -64,36 +66,30 @@ export function AdminDashboard({
     },
   ];
 
-  const shortcuts = [
-    { href: "/admin/clases", title: "Clases", desc: "Crear, archivar y asignar profesores", icon: GraduationCap },
-    { href: "/admin/usuarios", title: "Usuarios y En línea", desc: "Padres, profesores, OTP y sesiones", icon: Users },
-    { href: "/admin/alumnos", title: "Niños y Ficha", desc: "Cuidados, vínculos N:M e historial", icon: Baby },
-    { href: "/admin/logs", title: "Logs de Auditoría", desc: "Trazabilidad inmutable paginada", icon: ScrollText },
-  ];
-
   return (
     <div className="space-y-5">
       <section className="rounded-2xl border border-tint-border bg-tint p-5">
-        <h1 className="text-xl font-bold text-tint-text">Panel Super Admin</h1>
-        <p className="mt-1 text-sm text-fg">Hola, {adminName}. Gestiona clases, familias, alumnos y auditoría.</p>
+        <h1 className="text-xl font-bold text-tint-text">Panel Administrador</h1>
+        <p className="mt-1 text-sm text-fg">Hola, {adminName}. Revisa indicadores, auditoría o supervisa las clases.</p>
       </section>
 
       <section className="space-y-3 rounded-2xl border border-border bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-fg">Indicadores (KPIs)</h2>
-          <select
-            aria-label="Filtrar KPIs por clase"
+          <CompactSelect
+            ariaLabel="Filtrar KPIs por clase"
             value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            className="min-h-11 rounded-xl border border-border bg-bg px-3 text-sm font-medium text-fg"
-          >
-            <option value="">Todas las clases</option>
-            {classes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} {c.status === "ARCHIVED" ? "(Archivada)" : ""}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setSelectedClass(val)}
+            className="min-w-44"
+            triggerClassName="min-h-11 bg-bg text-sm font-medium"
+            options={[
+              { value: "", label: "Todas las clases" },
+              ...classes.map((c) => ({
+                value: c.id,
+                label: c.status === "ARCHIVED" ? `${c.name} (Archivada)` : c.name,
+              })),
+            ]}
+          />
         </div>
 
         <div className={`grid gap-3 sm:grid-cols-3 ${loading ? "opacity-60" : ""}`}>
@@ -105,49 +101,32 @@ export function AdminDashboard({
             </div>
           ))}
         </div>
-        {kpiError && <p className="rounded-xl bg-danger-bg px-3 py-2 text-xs text-danger">{kpiError}</p>}
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2">
-        {shortcuts.map(({ href, title, desc, icon: Icon }) => (
-          <Link
-            key={href}
-            href={href}
-            className="flex min-h-16 items-start gap-3 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-primary/50"
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-tint text-primary">
-              <Icon className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="font-bold text-fg">{title}</p>
-              <p className="text-xs text-fg-muted">{desc}</p>
-            </div>
-          </Link>
-        ))}
+        <Link
+          href="/admin/logs"
+          className="flex min-h-16 items-start gap-3 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-primary/50"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-tint text-primary">
+            <ScrollText className="h-5 w-5" />
+          </span>
+          <div>
+            <p className="font-bold text-fg">Logs de Auditoría</p>
+            <p className="text-xs text-fg-muted">Trazabilidad inmutable paginada</p>
+          </div>
+        </Link>
 
         <Link
-          href="/profesor/asistencia"
+          href="/admin/supervision/asistencia"
           className="flex min-h-16 items-start gap-3 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-primary/50"
         >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-success-bg text-success">
             <ClipboardList className="h-5 w-5" />
           </span>
           <div>
-            <p className="font-bold text-fg">Modo Profesor</p>
-            <p className="text-xs text-fg-muted">Asistencia, fichas, lecciones y PDFs</p>
-          </div>
-        </Link>
-
-        <Link
-          href="/admin/unidades"
-          className="flex min-h-16 items-start gap-3 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-primary/50"
-        >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-tint text-primary">
-            <FileText className="h-5 w-5" />
-          </span>
-          <div>
-            <p className="font-bold text-fg">Unidades PDF e IA</p>
-            <p className="text-xs text-fg-muted">Subir PDF, generar 14 lecciones y calendario</p>
+            <p className="font-bold text-fg">Supervisión de Clases</p>
+            <p className="text-xs text-fg-muted">Asistencia, fichas internas, lecciones y seguimiento</p>
           </div>
         </Link>
       </section>

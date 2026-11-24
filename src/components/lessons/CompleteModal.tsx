@@ -106,9 +106,7 @@ export function CompleteModal({
                   />
                   <span className="flex-1 font-medium">{child.fullName}</span>
                   {mode === "complete" && child.completed && (
-                    <span className="text-[11px] font-semibold text-success">
-                      Ya por {child.completedByName}
-                    </span>
+                    <span className="text-[11px] font-semibold text-success">Completado</span>
                   )}
                 </label>
               );
@@ -142,7 +140,7 @@ export function CompleteModal({
             }`}
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-            {mode === "complete" ? "Sí, completada" : "Sí, desmarcar"}
+            {mode === "complete" ? "Completado" : "Desmarcar"}
           </button>
         </div>
       </div>

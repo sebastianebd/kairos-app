@@ -2,8 +2,8 @@ import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { classes, classTeachers, students, users } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
-import { requireAuth } from "@/lib/auth";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
+import { hasRole, requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling } from "@/lib/http";
 import { adminClassSchema } from "@/lib/validators";
 
@@ -49,14 +49,14 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   const teacherIds = [...new Set(parsed.data.teacherIds)];
   if (teacherIds.length > 0) {
     const eligibleTeachers = await db
-      .select({ id: users.id, role: users.role, status: users.status })
+      .select({ id: users.id, roles: users.roles, status: users.status })
       .from(users)
       .where(inArray(users.id, teacherIds));
     if (
       eligibleTeachers.length !== teacherIds.length ||
-      eligibleTeachers.some((u) => u.status === "INACTIVE" || (u.role !== "TEACHER" && u.role !== "SUPER_ADMIN"))
+      eligibleTeachers.some((u) => u.status === "INACTIVE" || !hasRole({ roles: u.roles }, "TEACHER"))
     ) {
-      return jsonError(400, "Solo puedes asignar usuarios activos o pendientes con rol Profesor o Super Admin");
+      return jsonError(400, "Solo puedes asignar usuarios activos o pendientes con rol Profesor");
     }
   }
 
@@ -73,7 +73,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: actorRoleFor(auth.user, { area: "admin" }),
         action: "CLASS_CREATE",
         entityType: "class",
         entityId: cls.id,

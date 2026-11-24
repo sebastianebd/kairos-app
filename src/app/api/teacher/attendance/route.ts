@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { attendanceRecords, studentClassHistory, students, users } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
+import { attendanceRecords, studentClassHistory, students, unitSpecialSundays, units, users } from "@/db/schema";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling } from "@/lib/http";
-import { assertTeacherClassAccess } from "@/lib/teacher";
+import { assertTeacherClassAccess, resolveTeacherScopeFromReq } from "@/lib/teacher";
 import { isStudentEligibleForAttendance } from "@/lib/teacher-rules";
 import {
   attendanceEditDeadlineYmd,
@@ -20,13 +20,15 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   const auth = await requireAuth(req, { allowedRoles: ["TEACHER", "SUPER_ADMIN"] });
   if (!auth.ok) return auth.response;
 
+  const scope = resolveTeacherScopeFromReq(auth.user, req);
+  const allowOverride = scope === "all";
   const url = new URL(req.url);
   const classId = url.searchParams.get("classId") || "";
   const dateParam = url.searchParams.get("date") || undefined;
   const studentIdParam = url.searchParams.get("studentId") || undefined;
 
   if (!classId) return jsonError(400, "classId requerido");
-  const access = await assertTeacherClassAccess(auth.user, classId);
+  const access = await assertTeacherClassAccess(auth.user, classId, scope);
   if (!access.ok) return access.response;
 
   if (dateParam) {
@@ -116,7 +118,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
       firstCreatedAt,
       editDeadlineYmd: firstCreatedAt ? attendanceEditDeadlineYmd(firstCreatedAt) : null,
       withinTeacherWindow,
-      canEdit: auth.user.role === "SUPER_ADMIN" || withinTeacherWindow,
+      canEdit: allowOverride || withinTeacherWindow,
     };
   });
 
@@ -126,6 +128,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     editDeadlineYmd: string | null;
     withinTeacherWindow: boolean;
     canEdit: boolean;
+    specialSundayNotice: { mode: "NA" | "FREE"; note: string | null } | null;
     records: {
       studentId: string;
       fullName: string;
@@ -141,7 +144,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     const dayStart = santiagoDayStartUtc(dateParam);
     const dayEnd = santiagoDayEndUtc(dateParam);
 
-    const [savedRows, currentActiveStudents, historyStudentRows, minRow] = await Promise.all([
+    const [savedRows, currentActiveStudents, historyStudentRows, minRow, specialDayRows] = await Promise.all([
       db
         .select({
           studentId: attendanceRecords.studentId,
@@ -179,6 +182,18 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
         .select({ firstCreatedAt: sql<Date | null>`MIN(${attendanceRecords.createdAt})` })
         .from(attendanceRecords)
         .where(and(eq(attendanceRecords.classId, classId), eq(attendanceRecords.attendanceDate, dateParam))),
+      db
+        .select({ mode: unitSpecialSundays.mode, note: unitSpecialSundays.note })
+        .from(unitSpecialSundays)
+        .innerJoin(units, eq(unitSpecialSundays.unitId, units.id))
+        .where(
+          and(
+            eq(units.classId, classId),
+            eq(units.status, "ACTIVE"),
+            eq(unitSpecialSundays.sundayDate, dateParam),
+          ),
+        )
+        .limit(1),
     ]);
 
     const firstCreatedAt = minRow[0]?.firstCreatedAt ? new Date(minRow[0].firstCreatedAt) : null;
@@ -225,7 +240,13 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
       firstCreatedAt,
       editDeadlineYmd: firstCreatedAt ? attendanceEditDeadlineYmd(firstCreatedAt) : null,
       withinTeacherWindow,
-      canEdit: auth.user.role === "SUPER_ADMIN" || withinTeacherWindow,
+      canEdit: allowOverride || withinTeacherWindow,
+      specialSundayNotice: specialDayRows[0]
+        ? {
+            mode: specialDayRows[0].mode === "FREE" ? "FREE" : "NA",
+            note: specialDayRows[0].note ?? null,
+          }
+        : null,
       records,
     };
   }
@@ -287,12 +308,15 @@ export const PUT = withErrorHandling(async (req: NextRequest) => {
   const auth = await requireAuth(req, { allowedRoles: ["TEACHER", "SUPER_ADMIN"] });
   if (!auth.ok) return auth.response;
 
+  const scope = resolveTeacherScopeFromReq(auth.user, req);
+  const allowOverride = scope === "all";
+
   const parsed = await parseBody(req, teacherAttendancePutSchema);
   if (!parsed.ok) return parsed.response;
 
   const { classId, attendanceDate, records } = parsed.data;
 
-  const access = await assertTeacherClassAccess(auth.user, classId);
+  const access = await assertTeacherClassAccess(auth.user, classId, scope);
   if (!access.ok) return access.response;
 
   const studentIds = records.map((r) => r.studentId);
@@ -309,7 +333,7 @@ export const PUT = withErrorHandling(async (req: NextRequest) => {
     const firstCreatedAt = minRow?.firstCreatedAt ? new Date(minRow.firstCreatedAt) : null;
     const withinTeacherWindow = isAttendanceEditWindowOpen(firstCreatedAt, now);
 
-    if (auth.user.role === "TEACHER" && !withinTeacherWindow) {
+    if (!allowOverride && !withinTeacherWindow) {
       return {
         ok: false as const,
         status: 403,
@@ -395,12 +419,12 @@ export const PUT = withErrorHandling(async (req: NextRequest) => {
         },
       });
 
-    const isAdminOverride = auth.user.role === "SUPER_ADMIN" && !withinTeacherWindow;
+    const isAdminOverride = allowOverride && !withinTeacherWindow;
 
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: actorRoleFor(auth.user, { area: "teacher", scope }),
         action: isAdminOverride ? "ATTENDANCE_ADMIN_OVERRIDE" : "ATTENDANCE_SAVE",
         entityType: "attendance",
         entityId: classId,

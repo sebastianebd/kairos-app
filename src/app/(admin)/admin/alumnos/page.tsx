@@ -2,6 +2,7 @@ import { asc, desc, eq } from "drizzle-orm";
 import { StudentsManager, type AdminStudentItem } from "@/components/admin/StudentsManager";
 import { db } from "@/db";
 import { classes, parentStudents, studentClassHistory, students, users } from "@/db/schema";
+import { userHasRoleSql } from "@/lib/db-roles";
 
 export default async function AdminStudentsPage() {
   const [studentRows, parentLinks, historyRows, classOptions, parentOptions] = await Promise.all([
@@ -47,7 +48,7 @@ export default async function AdminStudentsPage() {
     db
       .select({ id: users.id, fullName: users.fullName, rut: users.rut, status: users.status })
       .from(users)
-      .where(eq(users.role, "PARENT"))
+      .where(userHasRoleSql(users.roles, "PARENT"))
       .orderBy(asc(users.fullName)),
   ]);
 

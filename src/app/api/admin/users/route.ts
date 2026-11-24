@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 import { listAdminUsers } from "@/lib/admin-users";
-import { recordAuditLog } from "@/lib/audit";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { getPgErrorInfo, jsonError, parseBody, withErrorHandling } from "@/lib/http";
 import { adminCreateUserSchema } from "@/lib/validators";
@@ -31,7 +31,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
           fullName: parsed.data.fullName,
           email: parsed.data.email,
           phone: parsed.data.phone ?? null,
-          role: parsed.data.role,
+          roles: parsed.data.roles,
           status: "PENDING_ONBOARDING",
         })
         .returning({
@@ -40,7 +40,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
           fullName: users.fullName,
           email: users.email,
           phone: users.phone,
-          role: users.role,
+          roles: users.roles,
           status: users.status,
           createdAt: users.createdAt,
         });
@@ -48,11 +48,11 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
       await recordAuditLog(
         {
           actorUserId: auth.user.id,
-          actorRole: auth.user.role,
+          actorRole: actorRoleFor(auth.user, { area: "admin" }),
           action: "USER_CREATE",
           entityType: "user",
           entityId: user.id,
-          details: { rut: user.rut, role: user.role },
+          details: { rut: user.rut, roles: user.roles },
         },
         tx,
       );

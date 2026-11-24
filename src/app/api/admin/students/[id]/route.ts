@@ -2,8 +2,8 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { classes, parentStudents, studentClassHistory, students, users } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
-import { requireAuth } from "@/lib/auth";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
+import { hasRole, requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling } from "@/lib/http";
 import { adminUpdateStudentSchema, uuidV4Schema } from "@/lib/validators";
 
@@ -44,10 +44,13 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
   if (uniqueParents && uniqueParents.length > 0) {
     const parentIds = uniqueParents.map((p) => p.parentId);
     const found = await db
-      .select({ id: users.id, role: users.role, status: users.status })
+      .select({ id: users.id, roles: users.roles, status: users.status })
       .from(users)
       .where(inArray(users.id, parentIds));
-    if (found.length !== parentIds.length || found.some((u) => u.role !== "PARENT" || u.status === "INACTIVE")) {
+    if (
+      found.length !== parentIds.length ||
+      found.some((u) => !hasRole({ roles: u.roles }, "PARENT") || u.status === "INACTIVE")
+    ) {
       return jsonError(400, "Todos los vínculos familiares deben corresponder a padres activos o pendientes");
     }
   }
@@ -87,7 +90,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
       await recordAuditLog(
         {
           actorUserId: auth.user.id,
-          actorRole: auth.user.role,
+          actorRole: actorRoleFor(auth.user, { area: "admin" }),
           action: "STUDENT_CLASS_CHANGE",
           entityType: "student",
           entityId: id,
@@ -123,7 +126,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
       await recordAuditLog(
         {
           actorUserId: auth.user.id,
-          actorRole: auth.user.role,
+          actorRole: actorRoleFor(auth.user, { area: "admin" }),
           action: "STUDENT_DEACTIVATE",
           entityType: "student",
           entityId: id,
@@ -146,7 +149,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
       await recordAuditLog(
         {
           actorUserId: auth.user.id,
-          actorRole: auth.user.role,
+          actorRole: actorRoleFor(auth.user, { area: "admin" }),
           action: "STUDENT_UPDATE",
           entityType: "student",
           entityId: id,

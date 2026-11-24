@@ -1,5 +1,9 @@
 "use client";
 
+import { CompactSelect } from "@/components/ui/CompactSelect";
+import { DatePicker } from "@/components/ui/DatePicker";
+import { useToast } from "@/components/ui/ToastProvider";
+
 import { ChevronLeft, ChevronRight, ScrollText } from "lucide-react";
 import { useState } from "react";
 import { formatSantiagoDateTime } from "@/lib/timezone";
@@ -26,7 +30,10 @@ export type AuditLogItem = {
   createdAt: string;
 };
 
-type UserOption = { id: string; fullName: string; role: string };
+import { formatRolesSummary, getRoleDisplayLabel } from "@/lib/role-labels";
+import type { Role } from "@/lib/roles";
+
+type UserOption = { id: string; fullName: string; roles: Role[] };
 
 export function AuditLogsViewer({
   initialItems,
@@ -50,12 +57,11 @@ export function AuditLogsViewer({
   const [actorRole, setActorRole] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const toast = useToast();
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   async function fetchLogs(nextPage: number, nextLimit = limit) {
     setLoading(true);
-    setError(null);
     try {
       const sp = new URLSearchParams({ page: String(nextPage), limit: String(nextLimit) });
       if (action) sp.set("action", action);
@@ -73,7 +79,7 @@ export function AuditLogsViewer({
         error?: string;
       };
       if (!res.ok || !data.items) {
-        setError(data.error ?? "No se pudieron cargar los logs de auditoría");
+        toast.error(data.error ?? "No se pudieron cargar los logs de auditoría");
         return;
       }
       setItems(data.items);
@@ -81,7 +87,7 @@ export function AuditLogsViewer({
       setTotal(data.total ?? data.items.length);
       setTotalPages(data.totalPages ?? 1);
     } catch {
-      setError("Error de conexión al consultar auditoría");
+      toast.error("Error de conexión al consultar auditoría");
     } finally {
       setLoading(false);
     }
@@ -102,70 +108,70 @@ export function AuditLogsViewer({
         <p className="mt-1 text-xs text-fg-muted">Registro inmutable de acciones (solo lectura).</p>
 
         <form onSubmit={applyFilters} className="mt-4 grid gap-2.5 sm:grid-cols-2">
-          <select
-            aria-label="Filtrar por acción"
+          <CompactSelect
+            ariaLabel="Filtrar por acción"
             value={action}
-            onChange={(e) => setAction(e.target.value)}
-            className="min-h-11 rounded-xl border border-border bg-bg px-3 text-sm text-fg"
-          >
-            <option value="">Todas las acciones</option>
-            {AUDIT_ACTIONS.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setAction(val)}
+            triggerClassName="min-h-11 bg-bg text-sm"
+            options={[
+              { value: "", label: "Todas las acciones" },
+              ...AUDIT_ACTIONS.map((a) => ({ value: a, label: a })),
+            ]}
+          />
 
-          <select
-            aria-label="Filtrar por usuario"
+          <CompactSelect
+            ariaLabel="Filtrar por usuario"
             value={actorUserId}
-            onChange={(e) => setActorUserId(e.target.value)}
-            className="min-h-11 rounded-xl border border-border bg-bg px-3 text-sm text-fg"
-          >
-            <option value="">Todos los usuarios</option>
-            {userOptions.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.fullName} ({u.role})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setActorUserId(val)}
+            triggerClassName="min-h-11 bg-bg text-sm"
+            options={[
+              { value: "", label: "Todos los usuarios" },
+              ...userOptions.map((u) => ({
+                value: u.id,
+                label: `${u.fullName} (${formatRolesSummary(u.roles)})`,
+              })),
+            ]}
+          />
 
-          <select
-            aria-label="Filtrar por rol"
+          <CompactSelect
+            ariaLabel="Filtrar por rol"
             value={actorRole}
-            onChange={(e) => setActorRole(e.target.value)}
-            className="min-h-11 rounded-xl border border-border bg-bg px-3 text-sm text-fg"
-          >
-            <option value="">Todos los roles</option>
-            <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-            <option value="TEACHER">TEACHER</option>
-            <option value="PARENT">PARENT</option>
-          </select>
+            onChange={(val) => setActorRole(val)}
+            triggerClassName="min-h-11 bg-bg text-sm"
+            options={[
+              { value: "", label: "Todos los roles" },
+              { value: "SUPER_ADMIN", label: "Administrador" },
+              { value: "TEACHER", label: "Profesor" },
+              { value: "PARENT", label: "Apoderado" },
+            ]}
+          />
 
-          <select
-            aria-label="Registros por página"
-            value={limit}
-            onChange={(e) => {
-              const v = Number(e.target.value);
+          <CompactSelect
+            ariaLabel="Registros por página"
+            value={String(limit)}
+            onChange={(val) => {
+              const v = Number(val);
               setLimit(v);
               void fetchLogs(1, v);
             }}
-            className="min-h-11 rounded-xl border border-border bg-bg px-3 text-sm text-fg"
-          >
-            <option value={25}>25 por página</option>
-            <option value={50}>50 por página</option>
-          </select>
+            triggerClassName="min-h-11 bg-bg text-sm"
+            options={[
+              { value: "25", label: "25 por página" },
+              { value: "50", label: "50 por página" },
+            ]}
+          />
 
           <div>
             <label htmlFor="log-from" className="mb-1 block text-xs font-medium text-fg-muted">
               Desde
             </label>
-            <input
+            <DatePicker
               id="log-from"
-              type="date"
+              ariaLabel="Desde"
+              clearable
+              max={to || undefined}
               value={from}
-              onChange={(e) => setFrom(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-border bg-bg px-3 text-sm tabular-nums text-fg"
+              onChange={(val) => setFrom(val)}
             />
           </div>
 
@@ -173,12 +179,13 @@ export function AuditLogsViewer({
             <label htmlFor="log-to" className="mb-1 block text-xs font-medium text-fg-muted">
               Hasta
             </label>
-            <input
+            <DatePicker
               id="log-to"
-              type="date"
+              ariaLabel="Hasta"
+              clearable
+              min={from || undefined}
               value={to}
-              onChange={(e) => setTo(e.target.value)}
-              className="min-h-11 w-full rounded-xl border border-border bg-bg px-3 text-sm tabular-nums text-fg"
+              onChange={(val) => setTo(val)}
             />
           </div>
 
@@ -193,7 +200,6 @@ export function AuditLogsViewer({
       </section>
 
       <section className={`space-y-2.5 ${loading ? "opacity-60" : ""}`}>
-        {error && <p className="rounded-xl bg-danger-bg px-3 py-2 text-xs text-danger">{error}</p>}
         <p className="text-xs text-fg-muted tabular-nums">
           Total: {total} eventos · Página {page} de {totalPages}
         </p>
@@ -210,7 +216,7 @@ export function AuditLogsViewer({
                 <time className="tabular-nums text-fg-muted">{formatSantiagoDateTime(log.createdAt)}</time>
               </div>
               <p className="mt-1.5 text-fg">
-                <strong>Actor:</strong> {log.actorName ?? "Sistema"} {log.actorRole ? `(${log.actorRole})` : ""}{" "}
+                <strong>Actor:</strong> {log.actorName ?? "Sistema"} {log.actorRole ? `(${getRoleDisplayLabel(log.actorRole)})` : ""}{" "}
                 {log.actorRut ? `· ${log.actorRut}` : ""}
               </p>
               {log.entityType && (

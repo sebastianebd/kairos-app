@@ -6,13 +6,21 @@ import { LessonCard } from "./LessonCard";
 import type { ParentUnitItem } from "./types";
 
 export function UnitAccordion({ unit, showClassBadge }: { unit: ParentUnitItem; showClassBadge: boolean }) {
-  // Unidad activa desplegada por defecto; unidades finalizadas colapsadas (docs/01 RF-15)
-  const [open, setOpen] = useState(unit.status === "ACTIVE");
-
   const unlockedCount = unit.lessons.filter((l) => l.unlocked).length;
+  // Despliega unidad activa en curso; próximas publicaciones anticipadas (0 desbloqueadas) e historial parten colapsadas.
+  const [open, setOpen] = useState(unit.status === "ACTIVE" && unlockedCount > 0);
   const completedLessons = unit.lessons.filter(
     (l) => unit.eligibleChildren.length > 0 && l.completions.length >= unit.eligibleChildren.length,
   ).length;
+
+  const badgeText =
+    unit.status === "ACTIVE" ? (unlockedCount > 0 ? "Unidad activa" : "Próxima unidad") : "Historial";
+  const badgeClass =
+    unit.status === "ACTIVE"
+      ? unlockedCount > 0
+        ? "bg-tint text-tint-text"
+        : "bg-success-bg text-success"
+      : "bg-locked-bg text-fg-muted";
 
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-surface">
@@ -24,13 +32,7 @@ export function UnitAccordion({ unit, showClassBadge }: { unit: ParentUnitItem; 
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                unit.status === "ACTIVE" ? "bg-tint text-tint-text" : "bg-locked-bg text-fg-muted"
-              }`}
-            >
-              {unit.status === "ACTIVE" ? "Unidad activa" : "Historial"}
-            </span>
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}>{badgeText}</span>
             {showClassBadge && (
               <span className="rounded-full bg-bg px-2 py-0.5 text-[11px] font-medium text-fg-muted">
                 {unit.className}

@@ -18,7 +18,7 @@ export type PushNotificationPayload = {
 export const PUSH_NEW_LESSON_PAYLOAD: PushNotificationPayload = {
   title: "Escuela Dominical 5ta ACyM",
   body: "Escuela Dominical: Nueva lección disponible para repasar en casa",
-  url: "/",
+  url: "/lecciones",
 };
 
 export type PushDeliveryOutcome = "sent" | "gone" | "failed";

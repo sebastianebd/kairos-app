@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { pushSubscriptions } from "@/db/schema";
-import { recordAuditLog } from "@/lib/audit";
+import { actorRoleFor, recordAuditLog } from "@/lib/audit";
 import { requireAuth, revokeSession, sessionCookieName, sessionCookieOptions } from "@/lib/auth";
 import { withErrorHandling } from "@/lib/http";
 
@@ -31,7 +31,7 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: actorRoleFor(auth.user, { area: "auth" }),
         action: "LOGOUT",
         entityType: "session",
         entityId: auth.sessionId,

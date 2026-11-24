@@ -123,7 +123,7 @@ export function OnboardingWizard({ profile }: { profile: UserProfile }) {
             <p>
               <strong className="text-fg">Correo:</strong> {profile.email}
             </p>
-            {profile.role === "PARENT" && (
+            {profile.roles.includes("PARENT") && (
               <p className="mt-1">
                 <strong className="text-fg">Hijos vinculados:</strong>{" "}
                 {profile.children.length > 0
@@ -131,7 +131,7 @@ export function OnboardingWizard({ profile }: { profile: UserProfile }) {
                   : "Pendiente de asignación por administración"}
               </p>
             )}
-            {(profile.role === "TEACHER" || (profile.role === "SUPER_ADMIN" && profile.classes.length > 0)) && (
+            {profile.roles.includes("TEACHER") && (
               <p className="mt-1">
                 <strong className="text-fg">Clases asignadas:</strong>{" "}
                 {profile.classes.length > 0

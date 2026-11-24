@@ -1,16 +1,19 @@
 // Service Worker PWA — Escuela Dominical 5ta ACyM
 // Seguridad (docs/03-seguridad.md §6.2): lista blanca estricta; nunca cachear /api/*, ?_rsc=, RSC ni HTML privado.
 
-const STATIC_CACHE = "ed-static-v1";
+const STATIC_CACHE = "ed-static-v4";
+const IS_DEV_SW = new URL(self.location.href).searchParams.get("dev") === "1";
 const PRECACHE_ALLOWLIST = [
   "/offline.html",
   "/manifest.webmanifest",
+  "/icons/logo-acym.png",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
 ];
 
 function isAllowedStaticAsset(url, req) {
+  if (IS_DEV_SW) return false;
   if (req.method !== "GET") return false;
   if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith("/api/")) return false;
@@ -27,10 +30,10 @@ function isAllowedStaticAsset(url, req) {
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(STATIC_CACHE)
-      .then((cache) => cache.addAll(PRECACHE_ALLOWLIST))
-      .then(() => self.skipWaiting()),
+    (IS_DEV_SW
+      ? Promise.resolve()
+      : caches.open(STATIC_CACHE).then((cache) => cache.addAll(PRECACHE_ALLOWLIST))
+    ).then(() => self.skipWaiting()),
   );
 });
 
@@ -38,7 +41,13 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== STATIC_CACHE).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => IS_DEV_SW || k !== STATIC_CACHE)
+            .map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -83,7 +92,7 @@ self.addEventListener("push", (event) => {
 
   let title = defaultTitle;
   let body = defaultBody;
-  let url = "/";
+  let url = "/lecciones";
 
   try {
     const data = event.data ? event.data.json() : null;
@@ -111,13 +120,20 @@ self.addEventListener("notificationclick", (event) => {
   const targetPath =
     event.notification.data && typeof event.notification.data.url === "string"
       ? event.notification.data.url
-      : "/";
+      : "/lecciones";
   const targetUrl = new URL(targetPath, self.location.origin).href;
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientsList) => {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientsList) => {
       for (const client of clientsList) {
         if (client.url.startsWith(self.location.origin) && "focus" in client) {
+          if ("navigate" in client && typeof client.navigate === "function" && client.url !== targetUrl) {
+            try {
+              await client.navigate(targetUrl);
+            } catch {
+              // Ignorar si el navegador bloquea navigate en una ventana enfocada.
+            }
+          }
           return client.focus();
         }
       }

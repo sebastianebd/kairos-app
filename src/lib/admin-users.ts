@@ -1,6 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { classes, classTeachers, parentStudents, users } from "@/db/schema";
+import { normalizeRoles, type Role } from "@/lib/security";
 
 const ONLINE_WINDOW_MS = 90_000;
 
@@ -10,7 +11,7 @@ export type AdminUserListItem = {
   fullName: string;
   email: string;
   phone: string | null;
-  role: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  roles: Role[];
   status: "PENDING_ONBOARDING" | "ACTIVE" | "INACTIVE";
   lastSeenAt: string | null;
   isOnline: boolean;
@@ -28,7 +29,7 @@ export async function listAdminUsers(nowMs: number = Date.now()): Promise<{ item
         fullName: users.fullName,
         email: users.email,
         phone: users.phone,
-        role: users.role,
+        roles: users.roles,
         status: users.status,
         lastSeenAt: users.lastSeenAt,
         createdAt: users.createdAt,
@@ -48,7 +49,7 @@ export async function listAdminUsers(nowMs: number = Date.now()): Promise<{ item
     fullName: u.fullName,
     email: u.email,
     phone: u.phone,
-    role: u.role as AdminUserListItem["role"],
+    roles: normalizeRoles(u.roles as Role[]),
     status: u.status as AdminUserListItem["status"],
     lastSeenAt: u.lastSeenAt ? u.lastSeenAt.toISOString() : null,
     isOnline:

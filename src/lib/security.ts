@@ -90,13 +90,17 @@ export const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** Única ruta exenta de Origin (protegida por CRON_SECRET). */
 export const ORIGIN_EXEMPT_PATHS = new Set(["/api/cron/daily"]);
 
-export type Role = "SUPER_ADMIN" | "TEACHER" | "PARENT";
-
-export function homePathForRole(role: Role): string {
-  if (role === "SUPER_ADMIN") return "/admin";
-  if (role === "TEACHER") return "/profesor/asistencia";
-  return "/";
-}
+export {
+  ROLE_PRIORITY,
+  getPrimaryRole,
+  hasAnyRole,
+  hasRole,
+  homePathForRoles,
+  modeHomePath,
+  normalizeRoles,
+  sameRoleSet,
+  type Role,
+} from "@/lib/roles";
 
 /** Anti-CSRF: 403 si una mutación no trae Origin/Referer válido (exento: /api/cron/daily). */
 export function checkOrigin(req: NextRequest): NextResponse | null {

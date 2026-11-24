@@ -3,29 +3,29 @@
 import { Baby, BarChart3, BookOpen, CheckSquare, GraduationCap, ShieldCheck, User, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { Role } from "@/lib/auth";
+import type { Role } from "@/lib/roles";
 
 type IconName = "lessons" | "attendance" | "summary" | "admin" | "classes" | "users" | "students" | "profile";
 type NavItem = { href: string; label: string; icon: IconName };
 
-const ITEMS_BY_ROLE: Record<Role, NavItem[]> = {
+const ITEMS_BY_MODE: Record<Role, NavItem[]> = {
   PARENT: [
-    { href: "/", label: "Lecciones", icon: "lessons" },
-    { href: "/perfil", label: "Mi Perfil", icon: "profile" },
+    { href: "/lecciones", label: "Lecciones", icon: "lessons" },
+    { href: "/perfil?mode=parent", label: "Mi Perfil", icon: "profile" },
   ],
   TEACHER: [
     { href: "/profesor/asistencia", label: "Asistencia", icon: "attendance" },
     { href: "/profesor/alumnos", label: "Alumnos", icon: "students" },
     { href: "/profesor/lecciones", label: "Lecciones", icon: "lessons" },
     { href: "/profesor/resumen", label: "Resumen", icon: "summary" },
-    { href: "/perfil", label: "Perfil", icon: "profile" },
+    { href: "/perfil?mode=teacher", label: "Perfil", icon: "profile" },
   ],
   SUPER_ADMIN: [
     { href: "/admin", label: "Inicio", icon: "admin" },
     { href: "/admin/clases", label: "Clases", icon: "classes" },
     { href: "/admin/usuarios", label: "Usuarios", icon: "users" },
-    { href: "/admin/alumnos", label: "Niños", icon: "students" },
-    { href: "/perfil", label: "Perfil", icon: "profile" },
+    { href: "/admin/alumnos", label: "Alumnos", icon: "students" },
+    { href: "/perfil?mode=admin", label: "Perfil", icon: "profile" },
   ],
 };
 
@@ -40,21 +40,30 @@ function NavIcon({ name }: { name: IconName }) {
   return <User className="h-5 w-5" />;
 }
 
-export function BottomNav({ role }: { role: Role }) {
+function isNavItemActive(pathname: string, href: string): boolean {
+  const basePath = href.split("?")[0];
+  if (basePath === "/admin") {
+    return (
+      pathname === "/admin" ||
+      pathname.startsWith("/admin/logs") ||
+      pathname.startsWith("/admin/supervision")
+    );
+  }
+  return pathname === basePath || pathname.startsWith(`${basePath}/`);
+}
+
+export function BottomNav({ activeMode }: { activeMode: Role }) {
   const pathname = usePathname();
-  const items = ITEMS_BY_ROLE[role];
+  const items = ITEMS_BY_MODE[activeMode];
 
   return (
     <nav
       aria-label="Navegación principal"
-      className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 backdrop-blur"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface/95 backdrop-blur"
     >
       <div className="mx-auto flex max-w-2xl items-center justify-around px-1 py-1.5">
         {items.map((item) => {
-          const active =
-            item.href === "/" || item.href === "/admin"
-              ? pathname === item.href
-              : pathname.startsWith(item.href);
+          const active = isNavItemActive(pathname, item.href);
           return (
             <Link
               key={item.href}

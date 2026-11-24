@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { lessons, units } from "@/db/schema";
+import { getAdminUnitDetail } from "@/lib/admin-classes-workspace";
 import { recordAuditLog } from "@/lib/audit";
 import { requireAuth } from "@/lib/auth";
 import { jsonError, parseBody, withErrorHandling, getPgErrorInfo } from "@/lib/http";
@@ -18,11 +19,10 @@ export const GET = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => 
   const { id } = await ctx.params;
   if (!uuidV4Schema.safeParse(id).success) return jsonError(400, "ID de unidad inválido");
 
-  const [unit] = await db.select().from(units).where(eq(units.id, id)).limit(1);
-  if (!unit) return jsonError(404, "Unidad no encontrada");
+  const item = await getAdminUnitDetail(id);
+  if (!item) return jsonError(404, "Unidad no encontrada");
 
-  const unitLessons = await db.select().from(lessons).where(eq(lessons.unitId, id)).orderBy(asc(lessons.lessonNumber));
-  return NextResponse.json({ item: { ...unit, lessons: unitLessons } });
+  return NextResponse.json({ item });
 });
 
 export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => {
@@ -56,6 +56,9 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
         if (existing.status === "FINISHED") {
           throw new DomainHttpError(409, "No se puede cambiar el calendario de una unidad finalizada");
         }
+        if (existing.status !== "DRAFT") {
+          throw new DomainHttpError(409, "Una unidad publicada ajusta sus fechas desde Programación o Rotativa");
+        }
         await assignConsecutiveSundays(id, startSundayDate, tx);
       }
 
@@ -70,7 +73,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
         await recordAuditLog(
           {
             actorUserId: auth.user.id,
-            actorRole: auth.user.role,
+            actorRole: "SUPER_ADMIN",
             action: "UNIT_FINISH",
             entityType: "unit",
             entityId: id,
@@ -91,7 +94,7 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) =
   } catch (err) {
     if (err instanceof DomainHttpError) return jsonError(err.status, err.message);
     if (getPgErrorInfo(err).code === "23505") {
-      return jsonError(409, "Ya existe una unidad con ese orden o estado activo en esta clase");
+      return jsonError(409, "Ya existe una unidad en conflicto en esta clase");
     }
     throw err;
   }
@@ -115,7 +118,7 @@ export const DELETE = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) 
     await recordAuditLog(
       {
         actorUserId: auth.user.id,
-        actorRole: auth.user.role,
+        actorRole: "SUPER_ADMIN",
         action: "UNIT_DELETE",
         entityType: "unit",
         entityId: id,

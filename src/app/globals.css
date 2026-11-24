@@ -29,3 +29,127 @@
     font-family: var(--font-sans);
   }
 }
+
+/* Animaciones de entrada y micro-interacciones del Login (GPU-accelerated, CSP-safe) */
+@keyframes login-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes login-stagger-in {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes login-badge-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.75) rotate(-6deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04) rotate(1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes login-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -14px, 0) scale(1.04);
+  }
+}
+
+@keyframes login-step-in {
+  0% {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes login-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-4px);
+  }
+  40%,
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.animate-login-card {
+  animation: login-card-in 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-login-badge {
+  animation: login-badge-pop 620ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+
+.animate-login-item-1 {
+  animation: login-stagger-in 480ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+
+.animate-login-item-2 {
+  animation: login-stagger-in 480ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+}
+
+.animate-login-item-3 {
+  animation: login-stagger-in 480ms cubic-bezier(0.16, 1, 0.3, 1) 300ms both;
+}
+
+.animate-login-step {
+  animation: login-step-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-login-shake {
+  animation: login-shake 340ms ease-in-out both;
+}
+
+.animate-login-float {
+  animation: login-float 9s ease-in-out infinite;
+}
+
+.animate-login-float-delayed {
+  animation: login-float 11s ease-in-out 2.5s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-login-card,
+  .animate-login-badge,
+  .animate-login-item-1,
+  .animate-login-item-2,
+  .animate-login-item-3,
+  .animate-login-step,
+  .animate-login-shake,
+  .animate-login-float,
+  .animate-login-float-delayed {
+    animation: none !important;
+  }
+}

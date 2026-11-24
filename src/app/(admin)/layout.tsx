@@ -3,5 +3,9 @@ import { requireServerProfile } from "@/lib/session-server";
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireServerProfile({ allowedRoles: ["SUPER_ADMIN"] });
-  return <AppShell role={profile.role}>{children}</AppShell>;
+  return (
+    <AppShell activeMode="SUPER_ADMIN" roles={profile.roles}>
+      {children}
+    </AppShell>
+  );
 }

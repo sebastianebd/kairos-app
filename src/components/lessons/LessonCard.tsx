@@ -2,15 +2,7 @@
 
 import { CheckCircle2, ChevronRight, Eye, Lock } from "lucide-react";
 import Link from "next/link";
-import { formatSantiagoDate } from "@/lib/timezone";
 import type { ParentLessonSummaryItem } from "./types";
-
-function lockedHint(lesson: ParentLessonSummaryItem): string {
-  if (lesson.scheduleStatus === "PAUSED") return "Clase pausada temporalmente";
-  if (lesson.scheduleStatus === "FORCE_LOCKED") return "Bloqueada temporalmente por coordinación";
-  if (lesson.unlockAt) return `Se desbloquea el lunes ${formatSantiagoDate(lesson.unlockAt)}`;
-  return "Próximamente";
-}
 
 export function LessonCard({
   lesson,
@@ -23,18 +15,15 @@ export function LessonCard({
     return (
       <div
         aria-disabled="true"
-        className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border bg-locked-bg px-3.5 py-3 opacity-75"
+        className="flex min-h-[68px] items-center justify-between gap-3 rounded-xl border border-border bg-locked-bg px-3.5 py-3.5 opacity-75"
       >
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface text-locked">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface text-locked">
             <Lock className="h-4 w-4" />
           </span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-fg">
-              L{lesson.lessonNumber}: {lesson.title ?? `Lección ${lesson.lessonNumber}`}
-            </p>
-            <p className="text-xs text-locked">{lockedHint(lesson)}</p>
-          </div>
+          <p className="min-w-0 truncate text-sm font-semibold text-fg">
+            L{lesson.lessonNumber}: {lesson.title ?? `Lección ${lesson.lessonNumber}`}
+          </p>
         </div>
       </div>
     );
@@ -44,9 +33,8 @@ export function LessonCard({
   const allCompleted = eligibleCount > 0 && completedCount >= eligibleCount;
   const partialCompleted = completedCount > 0 && !allCompleted;
 
-  const completerNames = Array.from(new Set(lesson.completions.map((c) => c.completedByName)));
   const completionLabel = allCompleted
-    ? `Completada por ${completerNames.join(", ")}`
+    ? "Completada"
     : partialCompleted
       ? `${completedCount}/${eligibleCount} completado`
       : null;
