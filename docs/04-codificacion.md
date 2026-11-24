@@ -25,27 +25,35 @@ Proyecto_ED/
 │   ├── app/
 │   │   ├── layout.tsx                   # Lee x-nonce (headers), Plus Jakarta Sans + metadata PWA + PresenceTracker
 │   │   ├── globals.css                  # Tokens visuales Tailwind (ACyM Naranjo/Blanco)
-│   │   ├── page.tsx                     # Despachador servidor por rol (/ -> Padre, /profesor/asistencia, /admin o /login)
+│   │   ├── page.tsx                     # Despachador servidor por jerarquía de roles (/admin, /profesor/asistencia, /lecciones o /login)
 │   │   ├── (auth)/
 │   │   │   ├── login/page.tsx           # Ingreso por RUT (saneo onPaste) + verificación OTP
 │   │   │   └── onboarding/page.tsx      # Wizard 3 pasos (datos, guía PWA iOS/Android, Push no bloqueante)
 │   │   ├── (protected)/
-│   │   │   └── perfil/page.tsx          # Compartido (3 roles): datos/hijos, activar/desvincular Push, guía PWA y logout
-│   │   ├── (parent)/
-│   │   │   └── lecciones/[id]/page.tsx  # Pasaje, párrafos limpios, preguntas, modal completar/desmarcar
-│   │   ├── (teacher)/                   # Layout habilitado para ['TEACHER', 'SUPER_ADMIN']
+│   │   │   └── perfil/page.tsx          # Compartido (todos los roles): valida ?mode= contra profile.roles, datos/hijos/clases, Push, PWA y logout
+│   │   ├── (parent)/                    # Layout exclusivo para ['PARENT']
+│   │   │   └── lecciones/
+│   │   │       ├── page.tsx             # Home Modo Padre (ParentHomeView)
+│   │   │       └── [id]/page.tsx        # Pasaje, párrafos limpios, preguntas, modal completar/desmarcar
+│   │   ├── (teacher)/                   # Layout exclusivo para ['TEACHER'] (scope=assigned)
 │   │   │   └── profesor/
-│   │   │       ├── asistencia/page.tsx  # Toma rápida Presente/Ausente + historial (domingos, 3d MIN(created_at))
+│   │   │       ├── asistencia/page.tsx  # Toma rápida Presente/Ausente + historial (domingos, ventana 3d estricta)
 │   │   │       ├── alumnos/page.tsx     # Lista clase + ficha interna (cuidados y preferencias)
-│   │   │       ├── lecciones/page.tsx   # 14 lecciones sin bloqueo + Signed Download PDF + seguimiento
-│   │   │       └── resumen/page.tsx     # KPIs limpios de la clase (asistencia, apertura, completado)
-│   │   ├── (admin)/                     # Layout exclusivo para ['SUPER_ADMIN']
+│   │   │       ├── lecciones/page.tsx   # N lecciones sin bloqueo + Signed Download PDF + seguimiento
+│   │   │       └── resumen/page.tsx     # KPIs limpios de sus clases asignadas
+│   │   ├── (admin)/                     # Layout exclusivo para ['SUPER_ADMIN'] ("Administrador")
 │   │   │   └── admin/
-│   │   │       ├── page.tsx             # Resumen global Super Admin + KPIs globales
-│   │   │       ├── clases/page.tsx      # CRUD Clases + asignación profesores
-│   │   │       ├── usuarios/page.tsx    # CRUD Profesores/Padres + onboarding + 🟢 En línea + revocar
-│   │   │       ├── alumnos/page.tsx     # CRUD Niños + historial de clases + ficha interna + vínculo N:M
-│   │   │       ├── unidades/page.tsx    # Signed Upload PDF + IA 1/14..14/14 + reintentar + +7/-7d + publicar
+│   │   │       ├── page.tsx             # Panel Administrador: KPIs globales + Logs + Supervisión de Clases
+│   │   │       ├── supervision/         # Supervisión de Clases (scope=all, dentro de layout Admin)
+│   │   │       │   ├── layout.tsx       # Cabecera + AdminSupervisionNav (Asistencia | Fichas | Lecciones)
+│   │   │       │   ├── asistencia/page.tsx # Corrección fuera de plazo (>3d ATTENDANCE_ADMIN_OVERRIDE)
+│   │   │       │   ├── fichas/page.tsx  # Consulta ficha interna de alumnos de todas las clases
+│   │   │       │   └── lecciones/page.tsx # Contenido final + Seguimiento Padres + PDF de todas las clases
+│   │   │       ├── clases/page.tsx      # Hub Clases + modales Crear clase (solo TEACHER) y Cargar material PDF (N dinámico)
+│   │   │       ├── clases/programacion/page.tsx # Vista completa Programación (Profesores/Padres, +7/-7d, Publicar) con AppHeader y BottomNav
+│   │   │       ├── usuarios/page.tsx    # CRUD Multi-Rol (7 combinaciones) + onboarding + 🟢 En línea + revocar
+│   │   │       ├── alumnos/page.tsx     # CRUD Niños + historial de clases + ficha interna + vínculo N:M (solo PARENT)
+│   │   │       ├── unidades/page.tsx    # Redirección hacia /admin/clases
 │   │   │       └── logs/page.tsx        # Visor paginado (limit <= 50) e inmutable de Auditoría
 │   │   └── api/                         # Route Handlers (leen req: NextRequest y escriben en NextResponse)
 │   │       ├── auth/                    # me, request-otp, verify-otp, onboarding, logout
@@ -75,8 +83,8 @@ Proyecto_ED/
 │       ├── audit.ts                     # recordAuditLog() con catálogo unificado (excluye presence/ping)
 │       ├── email.ts                     # Envío OTP vía Resend (iglesia@5acym.cl) sin datos de menores
 │       ├── storage.ts                   # Signed Upload/Download URLs ({ download: true }), check metadatos, swap seguro
-│       ├── pdf.ts                       # Exclusivo unpdf: %PDF-, salto portada/índice + extracción editable en 14 borradores
-│       ├── gemini.ts                    # Generación estructurada Zod (parent_summary en párrafos limpios, throttle/backoff 429)
+│       ├── pdf.ts                       # Exclusivo unpdf: %PDF-, salto portada/índice + extracción editable en N (1..52) borradores
+│       ├── gemini.ts                    # Generación estructurada Zod (parent_summary en párrafos limpios, timeout + backoff/fallback)
 │       ├── push.ts                      # Envío Web Push VAPID agrupado por padre + validación new URL anti-SSRF + limpieza 410
 │       └── kpis.ts                      # Fórmulas explícitas de KPI Asistencia, Apertura y Refuerzo en Casa
 ├── next.config.ts                       # Cabeceras HTTP estáticas (HSTS, nosniff, X-Frame-Options, Referrer, Permissions)

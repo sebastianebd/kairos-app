@@ -87,16 +87,20 @@ flowchart LR
 ### Reglas Obligatorias por Rol en Backend
 1. **`PARENT`:**
    - Requiere `users.status = 'ACTIVE'` y **al menos un hijo con `students.status = 'ACTIVE'`** vinculado en `parent_students` (si todos sus hijos pasan a `INACTIVE`, el acceso del apoderado queda bloqueado automáticamente). Cumplido lo anterior, consulta unidades `ACTIVE` de las clases actuales de sus hijos activos y unidades `FINISHED` donde alguno de esos hijos activos haya participado según `student_class_history` (nunca `DRAFT`).
-   - En `GET /api/parent/lessons/:id`: valida **`units.status IN ('ACTIVE', 'FINISHED')`** (nunca `DRAFT`), relación válida por clase actual o historial y que la lección esté desbloqueada (`schedule_status = 'FORCE_UNLOCKED' OR (schedule_status = 'SCHEDULED' AND now() >= unlock_at)`, nunca `PAUSED` ni `FORCE_LOCKED`). Si no cumple, responde `403 Forbidden`.
+   - En `GET /api/parent/lessons/:id`: valida **`units.status IN ('ACTIVE', 'FINISHED')`** (nunca `DRAFT`), relación válida por clase actual o historial, que la lección esté desbloqueada (`schedule_status = 'FORCE_UNLOCKED' OR (schedule_status = 'SCHEDULED' AND now() >= unlock_at)`, nunca `PAUSED` ni `FORCE_LOCKED`) y que cuente con material completo para padres (`bible_passage`, `parent_summary`, `reinforcement_questions`). Si no cumple, responde `403 Forbidden`.
    - Al completar/desmarcar (`POST .../complete` y `POST .../uncomplete`): reutiliza exactamente el mismo guard de autorización de `GET /api/parent/lessons/:id` (**`units.status IN ('ACTIVE', 'FINISHED')`**, relación válida y **lección desbloqueada** —respondiendo `403 Forbidden` si está en `DRAFT`, `PAUSED`, `FORCE_LOCKED` o con `unlock_at` futuro—), además de verificar explícitamente que cada `studentId` enviado en `studentIds[]` esté `ACTIVE`, pertenezca al `parent_id` autenticado en `parent_students` y corresponda a la `class_id` de esa lección.
    - Bloqueo total de endpoints `/api/teacher/*`, `/api/admin/*`, asistencia, ficha interna del niño (`special_care`, `preferences`) y descarga PDF.
 2. **`TEACHER`:**
    - Solo accede a `class_id` presentes en `class_teachers` para su `user_id`.
    - En `GET /api/teacher/units`, `GET /api/teacher/units/:id/pdf` y `GET /api/teacher/lessons/:id/tracking`, valida **`units.status IN ('ACTIVE', 'FINISHED')`** (nunca `DRAFT`), pudiendo ver las 14 lecciones sin bloqueo semanal y descargar el PDF únicamente de sus clases asignadas.
    - En `PUT /api/teacher/attendance`: valida que `attendance_date` sea domingo (`<= hoy` en `America/Santiago`) y que cada `student_id` pertenezca a `students.class_id = :classId` **o** tenga vigencia en `student_class_history` para la fecha `attendance_date` (o ya exista en `attendance_records` de ese domingo), evitando bloquear correcciones tras un traslado reciente. Consulta **`MIN(created_at)` en `attendance_records` para esa `(class_id, attendance_date)`**: si ya existe al menos un registro para esa clase y fecha dominical, valida en `America/Santiago` que `hoy_chile <= fecha_primera_creacion_chile + 3 días`; si excede los 3 días desde esa creación inicial, responde `403 Forbidden` (impidiendo también agregar filas tardías de alumnos nuevos). Si ese domingo aún no tiene ningún registro, permite crearlo.
-3. **`SUPER_ADMIN`:**
-   - Acceso total a `/api/admin/*` y a las funciones de `/api/teacher/*` sin restricción de clase ni límite de 3 días en asistencia.
-   - **Regla de seguridad para proteger al Super Admin único:** El propio Super Admin no puede auto-desactivarse ni cambiarse su propio rol a `PARENT` desde la UI para evitar quedar bloqueado sin administrador.
+3. **`SUPER_ADMIN` y Multi-Rol (`users.roles text[]`):**
+   - `requireAuth` y `requireServerProfile` evalúan **intersección de roles** (`hasAnyRole(user, allowedRoles)`).
+   - **Separación estricta de alcance (`/api/teacher/*`):** el parámetro `?scope=all` (todas las clases y override de asistencia `> 3 días`) solo surte efecto cuando `hasRole(user, "SUPER_ADMIN")`. Sin `?scope=all` (Modo Profesor), se restringe a `class_teachers` y ventana de 3 días incluso para `Admin + Profesor`.
+   - **Auto-protección y último `SUPER_ADMIN` activo:** El propio `SUPER_ADMIN` no puede auto-desactivarse ni quitarse `SUPER_ADMIN` (`403`, aunque sí puede agregarse/quitarse `TEACHER`/`PARENT` revocando solo sus otras sesiones). Dentro de `db.transaction` con bloqueo `FOR UPDATE`, se impide (`409`) quitar `SUPER_ADMIN` o desactivar (`INACTIVE`) al último administrador activo.
+   - **Integridad al quitar `TEACHER`/`PARENT` o desactivar:** Quitar `TEACHER` o desactivar a un usuario con `TEACHER` se bloquea (`409`) si tiene asignaciones en una unidad `ACTIVE` (al quitar `TEACHER` sin bloqueos activos se limpian `class_teachers` y `DRAFT`; al desactivar manteniendo `TEACHER` se conservan). Quitar `PARENT` se bloquea (`409`) si mantiene vínculos en `parent_students`.
+   - **Cambio de roles:** Cambiar los roles de otro usuario revoca todas sus sesiones e invalida sus OTPs pendientes, registrando `USER_UPDATE` con `beforeRoles`/`afterRoles`.
+   - **Rol contextual en `audit_logs.actor_role` (`varchar(20)`):** Helper único `actorRoleFor(user, context)` escribe siempre un único valor canónico (`SUPER_ADMIN` en `/api/admin/*` y `/api/teacher/*?scope=all`, `TEACHER` en `/api/teacher/*?scope=assigned`, `PARENT` en `/api/parent/*`, y `getPrimaryRole(user.roles)` en rutas auth).
 
 ---
 
@@ -154,7 +158,7 @@ Toda entrada del usuario se valida **en dos capas usando los mismos esquemas Zod
 - **Validación de parámetros de ruta, unicidad, activación y paginación:**
   - Todo `:id` recibido en rutas (`/api/.../[id]`) se valida como **UUID v4 válido** con Zod (`400 Bad Request` si es inválido) antes de consultar PostgreSQL.
   - **RUT y Correo electrónico son únicos por usuario (`UNIQUE`):** Si el Super Admin intenta registrar un RUT o correo duplicado, el backend devuelve `409 Conflict` con un mensaje claro en español.
-  - **Compuerta de publicación de Unidad (`DRAFT` $\rightarrow$ `ACTIVE`):** Antes de activar una unidad (`PATCH /api/admin/units/:id`), el backend valida que la clase no tenga otra unidad `ACTIVE`, que `units.pdf_storage_key` sea `NOT NULL` (confirmado en `process-pdf`) y que las **14 lecciones** cumplan título, pasaje, resumen en párrafos, preguntas válidas, `class_sunday_date` y `unlock_at` (`NOT NULL`).
+  - **Compuerta de publicación y edición de Unidad (`DRAFT` flexible vs `ACTIVE` estricto):** En estado `DRAFT`, `PUT /api/admin/units/:id/schedule` permite guardar datos parciales (`sundayDate` nullable en lecciones, `assigned_teacher_id` nullable y contenido de padres pendiente), manteniendo solo unicidad de `lessonId` y de fechas no nulas. Antes de activar (`PATCH /api/admin/units/:id` $\rightarrow$ `ACTIVE`) o al guardar modificaciones sobre una unidad ya `ACTIVE` (`PUT /api/admin/units/:id/schedule`), el backend aplica el validador estricto compartido: `units.pdf_storage_key NOT NULL`, todas las `N` lecciones (`1..52`) con `class_sunday_date` y `unlock_at` válidos y únicos, `assigned_teacher_id` no nulo y perteneciente a un usuario no `INACTIVE` de `class_teachers`, y contenido completo para padres (`title`, `bible_passage`, `parent_summary`, `reinforcement_questions` válidos por Zod); y en `specialSundays[]`, fechas únicas no colisionantes, `assigned_teacher_id = null` forzado en `NA`, y `assigned_teacher_id` activo obligatorio de `class_teachers` en `FREE` (solo `note` opcional). Igualmente `PATCH /api/admin/lessons/:id` sobre unidades `ACTIVE` valida la lección resultante con las mismas reglas estrictas. El texto base `lessons.source_text` nunca se expone en endpoints de apoderados ni profesores.
   - Todo listado paginado (ej. `GET /api/admin/audit-logs`) valida `page >= 1` y `limit` con máximo estricto de **50 registros por página**.
 
 ### Matriz de Validación y Límites de Caracteres por Campo
@@ -166,7 +170,7 @@ Toda entrada del usuario se valida **en dos capas usando los mismos esquemas Zod
 | **Usuario (Prof / Padre / Admin)** | Nombre completo | Sí | 3 | 80 | Letras Unicode (`\p{L}`, incluye tildes/ñ/diéresis), espacios, guion y apóstrofe (`'`, `’`). Sin números ni emojis. |
 | | Correo electrónico | Sí | 5 | 120 | Formato email válido, **único por usuario**, `.trim().toLowerCase()`. |
 | | Teléfono | No | 8 | 15 | Preprocesa `"" -> undefined`; solo dígitos y `+` inicial opcional (ej. `+56912345678`). |
-| | Parentesco | No | 2 | 30 | Preprocesa `"" -> undefined`; texto limpio (ej. `Mamá`, `Papá`, `Abuela`, `Tutor`). |
+| | Parentesco | Sí (en UI al vincular) | — | — | Catálogo fijo: `Mamá`, `Papá`, `Abuelo/a`, `Tío/a`, `Hermano/a`, `Tutor/a`, `Otro` (validado con `z.enum`; preprocesa `"" -> undefined` en API heredada). |
 | **Clase / Curso** | Nombre de clase | Sí | 2 | 60 | Texto limpio (ej. `Párvulos 3-5 años`). |
 | | Rango de edad / descripción | No | 2 | 80 | Preprocesa `"" -> undefined`; texto limpio. |
 | **Niño / Alumno** | Nombre completo | Sí | 3 | 80 | Letras Unicode (`\p{L}`), espacios, guion y apóstrofe. Sin números ni emojis. |
@@ -175,9 +179,11 @@ Toda entrada del usuario se valida **en dos capas usando los mismos esquemas Zod
 | | Preferencias (etiquetas) | No | — | 10 ítems | Array de máx. 10 etiquetas de hasta **30 caracteres** c/u (ej. `dibujar`, `pintar`, `cantar`, `escribir`). |
 | | Nota de preferencias | No | — | 250 | Texto plano sanitizado. |
 | **Unidad** | Título de unidad | Sí | 3 | 100 | Texto limpio (ej. `Unidad 1: Héroes de la Fe`). |
+| | N° de lecciones (`lessonCount`) | Sí (al cargar PDF) | 1 | 52 | Entero (`1..52`, default `14`) indicado por el Administrador para definir cuántos turnos/lecciones extraer. |
 | | Archivo PDF | Sí (al crear) | — | 25 MB | MIME `application/pdf`, firma binaria `%PDF-` validada en servidor tras subida firmada, nombre sanitizado máx. 120 chars. |
 | **Lección** | Título | Sí | 3 | 120 | Texto limpio (nullable solo en estado `DRAFT`). |
 | | Pasaje bíblico base | Sí | 3 | 80 | Texto limpio (ej. `1 Samuel 17:1-50`; nullable solo en `DRAFT`). |
+| | Texto fuente PDF (`source_text`) | No | — | 40.000 | Texto crudo extraído/editable por lección, exclusivo Administrador (nullable; nunca visible a padres ni profesores). |
 | | Resumen para padres | Sí | 1 párrafo (50 chars total) | 20 párrafos (2.500 chars total) | Array JSON de `1..20` párrafos (c/u `>= 1` char tras `.trim()`) en texto plano limpio (sin HTML ni Markdown crudo), cuya **suma total** esté entre `50` y `2.500` caracteres (nullable solo en `DRAFT`). |
 | | Preguntas de refuerzo | Sí | 2 ítems | 5 ítems | Cada pregunta: mín. **10** / máx. **280 caracteres** (nullable solo en `DRAFT`). |
 | | Fecha clase / desbloqueo | Sí | — | — | `class_sunday_date` (domingo ISO `YYYY-MM-DD`) y `unlock_at` (`lunes 00:01 America/Santiago`; nullable solo en `DRAFT`, obligatorio al activar `ACTIVE`). |
@@ -191,7 +197,7 @@ Toda entrada del usuario se valida **en dos capas usando los mismos esquemas Zod
 
 - **Catálogo unificado de eventos obligatorios:**
   - Auth: `OTP_REQUESTED`, `OTP_FAILED`, `LOGIN_OTP`, `ONBOARDING_COMPLETED`, `LOGOUT`, `SESSION_REVOKED`.
-  - Administración: `CLASS_CREATE`, `CLASS_UPDATE`, `USER_CREATE`, `USER_UPDATE`, `USER_EMAIL_CHANGED`, `USER_DEACTIVATE`, `STUDENT_CREATE`, `STUDENT_UPDATE`, `STUDENT_CLASS_CHANGE`, `STUDENT_DEACTIVATE`, `UNIT_PDF_UPLOAD`, `UNIT_ACTIVATE`, `UNIT_FINISH`, `UNIT_DELETE`, `LESSON_AI_GENERATE`, `LESSON_EDIT`, `UNIT_POSTPONE`, `UNIT_UNPOSTPONE`, `LESSON_STATUS_CHANGE`.
+  - Administración: `CLASS_CREATE`, `CLASS_UPDATE`, `USER_CREATE`, `USER_UPDATE`, `USER_EMAIL_CHANGED`, `USER_DEACTIVATE`, `STUDENT_CREATE`, `STUDENT_UPDATE`, `STUDENT_CLASS_CHANGE`, `STUDENT_DEACTIVATE`, `UNIT_PDF_UPLOAD`, `UNIT_ACTIVATE`, `UNIT_FINISH`, `UNIT_DELETE`, `UNIT_SCHEDULE_SAVE`, `LESSON_AI_GENERATE`, `LESSON_EDIT`, `UNIT_POSTPONE`, `UNIT_UNPOSTPONE`, `LESSON_STATUS_CHANGE`.
   - Operación Profesor/Padre: `PDF_DOWNLOAD`, `ATTENDANCE_SAVE`, `ATTENDANCE_ADMIN_OVERRIDE`, `LESSON_VIEW`, `LESSON_COMPLETE`, `LESSON_UNCOMPLETE`.
   - **Exclusión explícita:** Los pulsos frecuentes de presencia (`POST /api/presence/ping`) **no** se registran en `audit_logs`.
 - **Inmutabilidad:** No existen rutas API para editar o borrar `audit_logs`. En los detalles (`details` JSON) nunca se almacenan códigos OTP, tokens de sesión ni suscripciones VAPID privadas.

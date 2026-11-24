@@ -1,9 +1,9 @@
 # Fase 5: Pruebas y Calidad (QA)
 
-> **Versión:** 1.1 (Plan y Matriz de Pruebas — Ajustado tras auditoría QA Fases 4–5)  
-> **Estado:** 🟡 Lista para revisión antes de codificar  
-> **Basado en:** [01-analisis-y-requerimientos.md](./01-analisis-y-requerimientos.md) (`v1.5`), [02-diseno-y-arquitectura.md](./02-diseno-y-arquitectura.md) (`v1.6`), [03-seguridad.md](./03-seguridad.md) (`v1.4`) y [04-codificacion.md](./04-codificacion.md) (`v1.1`)  
-> **Objetivo:** Definir la estrategia de pruebas automatizadas y manuales (`$0`, alto retorno sobre riesgo) que se ejecutará **en paralelo durante cada Hito** de la Fase 4 y en la validación final de PWA en Android e iOS.
+> **Versión:** 1.2 (Sincronizada al 100% con el código real y las suites automatizadas post-Hito 6)  
+> **Estado:** 🟡 En cierre de Fase 5 (TypeScript `0` errores · `116/116` unitarias · `46/46` integración 100% en verde; pendiente únicamente protocolo E2E móvil)  
+> **Basado en:** [01-analisis-y-requerimientos.md](./01-analisis-y-requerimientos.md) (`v1.5`), [02-diseno-y-arquitectura.md](./02-diseno-y-arquitectura.md) (`v1.6`), [03-seguridad.md](./03-seguridad.md) (`v1.4`) y [04-codificacion.md](./04-codificacion.md) (`v1.2`)  
+> **Objetivo:** Definir y verificar la estrategia de pruebas automatizadas y manuales (`$0`, alto retorno sobre riesgo) alineada con la arquitectura multi-rol, programación dinámica (`1..52` lecciones + domingos especiales) y validación final de PWA en Android e iOS.
 
 ---
 
@@ -11,187 +11,200 @@
 
 Para maximizar confiabilidad sin agregar infraestructura pesada ni sobre-ingeniería, cada módulo se prueba según su nivel de riesgo real:
 
-| Tipo de Prueba | Alcance y cuándo aplica (Decision Gates) | Tamaño Google | Herramienta (`$0`) | Se ejecuta en |
-| :--- | :--- | :---: | :--- | :--- |
-| **Unitarias** | Lógica pura crítica: RUT (`@fdograph/rut-utilities`), esquemas **Zod**, `America/Santiago` + DST + ventana 3 días, `%PDF-`, sanitización `gemini.ts`, anti-SSRF `new URL`, `Origin` y fórmulas KPIs. | `Small` (< 100ms) | **Vitest** (`npm test`, solo `tests/unit/`, sin BD) | En paralelo desde **Hito 0–1** |
-| **Integración (API + BD)** | Route Handlers (`req: NextRequest` / `NextResponse`) con PostgreSQL/Drizzle aislado: RLS `anon`, concurrencia OTP (`attempts < 5`), rate limits IP/RUT, RBAC (`PARENT`/`TEACHER`/`SUPER_ADMIN`), `DRAFT`, `MIN(created_at)`, `student_class_history`, `Origin`, Cron. | `Medium` (< 1s) | **Vitest** (`npm run test:integration`, **`fileParallelism: false`**, alias `@ -> ./src`) | En paralelo al cerrar cada **Hito 0–6** |
-| **Smoke HTTP & Seguridad** | Cabeceras CSP con *nonce*, `next.config.ts`, `X-Robots-Tag`, `GET /robots.txt`, caché Service Worker (`public/sw.js` + `offline.html`), límites del bucket `unit-pdfs` y `/api/cron/daily`. | `Medium / Large` | `curl` / DevTools + ambiente **Vercel/Supabase dev** | **Hito 0**, **Hito 3** y **Hito 6** |
-| **E2E Manual Móvil (PWA)** | Instalación en pantalla de inicio Android Chrome / iOS Safari (`!standalone` no bloqueante), ruteo `/` por rol, `/perfil` compartido, Push lunes, descarga PDF `{ download: true }` y pegado de RUT en celular. | `Large` | **Celulares reales** Android + iPhone (Checklist §4) | Cierre de **Hito 1**, **Hito 4** y **Hito 6** |
+| Tipo de Prueba | Alcance y cuándo aplica (Decision Gates) | Tamaño | Herramienta (`$0`) | Estado actual |
+| :--- | :--- | :---: | :--- | :---: |
+| **Typecheck estático** | Validación estricta TypeScript en toda la app y tests. | `Small` | `npm run lint` (`tsc --noEmit`) | ✅ `0` errores |
+| **Unitarias** | Lógica pura crítica: RUT (`@fdograph/rut-utilities`), esquemas **Zod**, `America/Santiago` + DST + ventana 3 días, seguridad HTTP/CSP/Origin/multi-rol, reglas de padres/profesores, `%PDF-` + corte `N` dinámico, `gemini.ts`, anti-SSRF Push + SW/Manifest y matemática KPI. | `Small` (< 1s) | **Vitest** (`npm test`, `--project unit`, `tests/unit/`, sin BD) | ✅ `9` archivos · `116/116` |
+| **Integración (API + BD)** | Route Handlers (`req: NextRequest` / `NextResponse`) con PostgreSQL/Drizzle aislado: RLS `anon` (17 tablas), concurrencia OTP (`attempts < 5`), rate limits IP/RUT, multi-rol (7 combinaciones + guardrails `403`/`409`), `PUT /schedule`, `unit_special_sundays`, `DRAFT`, `MIN(created_at)`, `student_class_history`, `Origin`, Cron y Push. | `Medium` (~18s) | **Vitest** (`npm run test:integration`, `--project integration`, `fileParallelism: false`, alias `@ -> ./src`) | ✅ `7` archivos · `46/46` |
+| **Smoke HTTP & Seguridad** | Cabeceras CSP con *nonce*, `next.config.ts` (HSTS en producción), `X-Robots-Tag`, `GET /robots.txt`, caché Service Worker (`public/sw.js` `ed-static-v4` + `offline.html`), límites del bucket `unit-pdfs` y `/api/cron/daily`. | `Medium` | `curl` / DevTools + ambiente **Vercel/Supabase** | 🟡 Parcial (unitario OK; falta despliegue) |
+| **E2E Manual Móvil (PWA)** | Instalación Android Chrome / iOS Safari (`!standalone` no bloqueante), ruteo `/` y selector multi-rol, `/perfil?mode=`, Push lunes a `/lecciones`, descarga PDF `{ download: true }`, Login, Asistencia/Calendario y Ficha Interna en `375px`. | `Large` | **Celulares reales** Android + iPhone (Checklist §4) | ⬜ Pendiente |
 
-> **Aislamiento de BD de Pruebas (`QA45-06`, `QA45-07`):** En desarrollo y QA automatizado se utiliza **PostgreSQL local vía Docker (`docker-compose.yml`)** con dos bases separadas (`ed_dev` para uso manual y `ed_test` exclusiva para `npm run test:integration`), reservando **Supabase** para Storage en Hito 3 y despliegue productivo. Las pruebas corren secuencialmente (`fileParallelism: false`) con `TRUNCATE ... CASCADE` entre suites y llaman directamente a los handlers (`NextRequest`/`NextResponse`) evitando `next/headers`.
+> **Aislamiento de BD de Pruebas (`QA45-06`, `QA45-07`):** En desarrollo y QA automatizado se utiliza **PostgreSQL local vía Docker (`docker-compose.yml`)** con dos bases separadas (`ed_dev` para uso manual y `ed_test` exclusiva para `npm run test:integration`), reservando **Supabase** para Storage privado `unit-pdfs` y despliegue productivo. Las pruebas corren secuencialmente (`fileParallelism: false`) con `TRUNCATE ... CASCADE` entre suites y llaman directamente a los handlers (`NextRequest`/`NextResponse`) evitando `next/headers`.
 
 ### Exclusiones Deliberadas (Sin Bloat ni Costos Extra)
 - **Sin Contract Testing (`Pact`):** El frontend PWA y los Route Handlers viven y se despliegan juntos en el mismo proyecto Next.js; TypeScript + esquemas Zod compartidos evitan descalces sin mantener un broker externo.
-- **Sin suite Playwright/Cypress en CI en el MVP:** Los flujos críticos de negocio/seguridad quedan cubiertos con pruebas de integración HTTP+BD en Vitest (más rápidas y sin falsos fallos), complementadas por el protocolo manual en dispositivos reales Android/iOS para lo que solo un celular real valida (`PushManager`, *standalone* Safari iOS, descarga PDF).
+- **Sin suite Playwright/Cypress en CI en el MVP:** Los flujos críticos de negocio/seguridad quedan cubiertos con pruebas de integración HTTP+BD en Vitest (más rápidas y sin falsos fallos), complementadas por el protocolo manual en dispositivos reales Android/iOS para lo que solo un celular real valida (`PushManager`, *standalone* Safari iOS, descarga PDF y ergonomía táctil).
 - **Sin Property-Based Testing (`fast-check`):** Las reglas finitas de RUT, longitudes Zod, estados de lección y fechas dominicales quedan cubiertas de forma determinista con Partición de Equivalencia (EP), Análisis de Valores Límite (`B-1 / B / B+1`) y Tablas de Decisión.
 
 ---
 
-## 2. Casos de Pruebas Unitarias (`tests/unit/`, Vitest)
+## 2. Casos de Pruebas Unitarias (`tests/unit/`, Vitest — 9 archivos, 116 tests)
 
-> **Convención:** Cuando 3 o más casos comparten el mismo setup y aserción (ej. BVA de largos o fechas DST), implementar como **table-driven tests** (`it.each` / bucle `for...of`) con nombre descriptivo por fila.
+> **Convención:** Cuando 3 o más casos comparten el mismo setup y aserción (ej. BVA de largos o combinaciones multi-rol), se implementan como **table-driven tests** (`it.each` / bucle `for...of`).
 
-### 2.1. Validación y Normalización de RUT (`src/lib/rut.ts`)
-*Archivo de prueba:* `tests/unit/rut.test.ts` — **Criticidad:** `HIGH`
+### 2.1. Seguridad HTTP, CSP y Estáticos (`src/proxy.ts`, `next.config.ts`, `public/`)
+*Archivo real:* `tests/unit/hito0-seguridad-http.test.ts` (`9` tests) — **Criticidad:** `HIGH`
+- `src/proxy.ts`: genera `nonce` único por petición, emite `script-src 'self' 'nonce-...' 'strict-dynamic'` (agregando `'unsafe-eval'` solo en `NODE_ENV !== "production"`), incluye el origen de `SUPABASE_URL` en `connect-src`, inyecta `x-nonce` en request y `X-Robots-Tag: noindex, nofollow` en response, y excluye estáticos mediante `matcher`.
+- `next.config.ts`: emite `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `X-Robots-Tag`, y `Strict-Transport-Security` **exclusivamente en `NODE_ENV === "production"`**.
+- `public/robots.txt` contiene `Disallow: /` y `public/offline.html` no contiene etiquetas `<script>`.
+
+### 2.2. Validación y Normalización de RUT (`src/lib/rut.ts`)
+*Archivo real:* `tests/unit/rut.test.ts` (`12` tests) — **Criticidad:** `HIGH`
 
 | Técnica | Caso de prueba | Entrada | Resultado esperado |
 | :--- | :--- | :--- | :--- |
-| **BVA (`7..9` limpio)** | Menor al mínimo (`6` chars limpios, DV Mod 11 válido) | `"12.345-5"` *(6 caracteres tras `cleanRut()`)* | Inválido (`400` / error de longitud, no por DV) |
-| **BVA (`7..9` limpio)** | RUT real `< 1.000.000` (`7` chars limpios, DV Mod 11 válido) | `"987.654-5"` | Válido $\rightarrow$ almacenado `DASH` mayúsculas (`987654-5`) |
-| **EP** | RUT estándar `9` chars limpios + `k` minúscula (DV Mod 11 válido) | `"12.345.670-k"` | Válido $\rightarrow$ normalizado `DASH` con mayúscula (`12345670-K`) |
-| **BVA (`7..9` limpio)** | Excede máximo (`10` chars limpios, DV Mod 11 válido) | `"123.456.789-2"` | Inválido (`> 9` chars limpios) |
-| **EP (Patrón sospechoso)** | Dígitos repetidos rechazados por librería | `"11.111.111-1"`, `"22.222.222-2"` | Inválido (`validateRut(rut, true)` = `false`) |
-| **EP (`QA4-04` Pegado UI)** | Helper de saneo de input al pegar con espacios (DV Mod 11 válido) | `"  12.345.678-5  "` *(>12 chars con espacios)* | Limpia espacios antes de recortar, conserva el `-5` y formatea `"12.345.678-5"` |
+| **BVA (`7..9` limpio)** | Menor al mínimo (`6` chars limpios, DV Mod 11 válido) | `"12.345-5"` | Inválido (error de longitud) |
+| **BVA (`7..9` limpio)** | RUT real `< 1.000.000` (`7` chars limpios, DV Mod 11 válido) | `"987.654-5"` | Válido $\rightarrow$ `DASH` mayúsculas (`987654-5`) |
+| **EP** | RUT estándar `9` chars limpios + `k` minúscula | `"12.345.670-k"` | Válido $\rightarrow$ `12345670-K` |
+| **BVA (`7..9` limpio)** | Excede máximo (`10` chars limpios) o `compact.length > 20` | `"123.456.789-2"` | Inválido |
+| **EP (Patrón sospechoso)** | Dígitos repetidos rechazados por librería | `"11.111.111-1"`, `"22.222.222-2"` | Inválido (`validateRut(clean, true)` = `false`) |
+| **EP (`QA4-04` Pegado UI)** | Saneo de input al pegar con espacios (`formatRutForInput`) | `"  12.345.678-5  "` | Limpia espacios antes de recortar a 9 chars, conserva `-5` y formatea `"12.345.678-5"` |
 
-### 2.2. Esquemas Zod Compartidos (`src/lib/validators/`)
-*Archivo de prueba:* `tests/unit/validators.test.ts` — **Criticidad:** `HIGH`
+### 2.3. Esquemas Zod Compartidos (`src/lib/validators/*`)
+*Archivo real:* `tests/unit/validators.test.ts` (`43` tests) — **Criticidad:** `HIGH`
 
-- **Nombres (`Usuario` / `Alumno` — mín. `3`, máx. `80`):**
-  - BVA: `2` chars $\rightarrow$ falla; `3` chars $\rightarrow$ OK; `80` chars $\rightarrow$ OK; `81` chars $\rightarrow$ falla.
-  - EP Unicode/seguridad: `"María José Ñancupil O'Connor"`, `"Ana-Lucía Pérez"` $\rightarrow$ OK (`\p{L}`, espacios, `-`, `'`, `’`); `"   "` (solo espacios) $\rightarrow$ falla; `"Juan2"`, `"Pedro 😀"`, `"<b>Ana</b>"` $\rightarrow$ falla.
-- **Opcionales con `.min()` (`Teléfono 8..15`, `Parentesco 2..30`, `Rango edad 2..80`):**
-  - `""` y `"   "` $\rightarrow$ preprocesado a `undefined` (pasa sin error de mínimo); `"123"` en teléfono $\rightarrow$ falla (`< 8`); `"+56912345678"` $\rightarrow$ OK.
-- **`parent_summary` (`QA2-03` — `1..20` párrafos, suma `50..2.500` chars):**
-  - `[]` (0 párrafos) $\rightarrow$ falla; `["   "]` $\rightarrow$ falla; `1` párrafo de `49` chars (B-1) $\rightarrow$ falla; `1` párrafo de `50` chars (B) $\rightarrow$ OK; `2` párrafos de `25 + 25` chars $\rightarrow$ OK; `20` párrafos sumando `2.500` chars (B) $\rightarrow$ OK; suma `2.501` chars (B+1) $\rightarrow$ falla; `21` párrafos válidos (B+1) $\rightarrow$ falla.
-- **Preguntas de refuerzo (`2..5` ítems, `10..280` chars c/u):** BVA en cantidad (`1`/`2`/`5`/`6`) y en largo por ítem (`9`/`10`/`280`/`281`).
-- **Parámetros `:id` y paginación:** UUID v4 válido $\rightarrow$ OK; `"123"` o SQLi string $\rightarrow$ falla; paginación `limit = 50` $\rightarrow$ OK, `limit = 51` $\rightarrow$ falla.
-- **Observación asistencia (`0..200`), cuidados (`0..300`), preferencias (`<= 10` tags `<= 30` chars c/u):** BVA en límite exacto (`B` y `B+1`).
+- **Nombres (`fullNameSchema` — `3..80`):** BVA `2`/`3`/`80`/`81`; Unicode seguro `^[\p{L}\s\-’']+$` (`"María José Ñancupil O'Connor"`, `"Ana-Lucía Pérez"` $\rightarrow$ OK; solo espacios, dígitos, emojis, HTML $\rightarrow$ falla).
+- **Opcionales con `emptyToUndefined`:**
+  - `phoneSchema` (`8..15`, `^\+?\d+$`), `ageRangeSchema` (`2..80`): `""` y `"   "` $\rightarrow$ `undefined`; `"123"` en teléfono $\rightarrow$ falla; `"+56912345678"` $\rightarrow$ OK.
+  - **`relationshipSchema` (catálogo cerrado `RELATIONSHIP_OPTIONS`):** acepta `""` $\rightarrow$ `undefined` y exactamente `"Mamá" | "Papá" | "Abuelo/a" | "Tío/a" | "Hermano/a" | "Tutor/a" | "Otro"`; rechaza valores fuera de catálogo (ej. `"Madre"`, `"Primo"`).
+- **`parentSummarySchema` (`1..20` párrafos, suma `50..2.500` chars):** BVA en `0`, `["   "]`, `49`, `50`, `25+25`, `20` párrafos sumando `2.500`, `2.501` y `21` párrafos.
+- **`reinforcementQuestionsSchema` (`2..5` ítems, `10..280` chars c/u):** BVA en cantidad (`1`/`2`/`5`/`6`) y largo (`9`/`10`/`280`/`281`).
+- **Parámetros `:id` y paginación:** `uuidV4Schema` y `paginationSchema` (`limit <= 50`, `51` falla).
+- **Campos de dominio de alumnos y asistencia:** `attendanceObservationSchema` (`0..200`), `specialCareSchema` (`0..300`), `preferencesNotesSchema` (`0..250` multilínea sin HTML), `preferencesSchema` (`<= 10` tags de `1..30` chars), `birthDateSchema` (fecha real `YYYY-MM-DD`, no futura y `<= 25` años en hora Chile).
+- **Roles combinables (`userRolesSchema` — `1..3` roles únicos):** las 7 combinaciones válidas (normalizadas `SUPER_ADMIN > TEACHER > PARENT`) $\rightarrow$ OK; `[]`, duplicados y roles desconocidos $\rightarrow$ falla (paridad 1:1 con `users_roles_valid_chk`).
+- **Validadores de unidades y programación** *(cubiertos en `tests/unit/pdf-gemini.test.ts`)*: `processPdfSchema` (regex `^units/<uuid>/<uuid>.pdf$` + `lessonCount` dinámico `1..52`, default `14`), `adminGenerateLessonSchema` (`rawText` opcional `30..40000`), `adminUnitSchedulePutSchema` (`slots` `1..52` + `specialSundays` `0..52` con `mode: "NA" | "FREE"`, forzando `assignedTeacherId = null` en `NA` y bloqueando colisión de fechas) y compuerta `getUnitPublishReadinessIssues`.
 
-### 2.3. Zona Horaria `America/Santiago`, DST y Ventanas (`src/lib/timezone.ts`)
-*Archivo de prueba:* `tests/unit/timezone.test.ts` — **Criticidad:** `HIGH` *(máxima prioridad por historial de bugs en DST y asistencia)*
+### 2.4. `Origin`, Cookies, IP y Helpers Multi-Rol (`src/lib/security.ts`, `src/lib/roles.ts`)
+*Archivo real:* `tests/unit/security-origin.test.ts` (`17` tests) — **Criticidad:** `HIGH`
+- `isAllowedOrigin` / `checkOrigin`: mismo origen que `APP_URL` $\rightarrow$ OK; ausente sin `Referer` válido, `Origin: null` u origen externo $\rightarrow$ `403`; exención explícita únicamente para `/api/cron/daily`.
+- `sessionCookieName` / `sessionCookieOptions`: `__Host-ed_session` en HTTPS vs `ed_session` en HTTP local.
+- `getClientIp`: prioridad `x-vercel-forwarded-for` > `x-real-ip` > `x-forwarded-for`.
+- Helpers multi-rol (`src/lib/roles.ts`): `getPrimaryRole`, `homePathForRoles`, `normalizeRoles`, `hasRole`, `hasAnyRole` y `sameRoleSet` cubriendo las 7 combinaciones.
 
-- **Cálculo de `unlock_at` (`lunes 00:01 America/Santiago -> UTC`):**
-  - Horario invierno estándar (`CLT UTC-4`, ej. junio): domingo `D` $\rightarrow$ `unlock_at` equivale exactamente a lunes `D+1` `04:01:00Z`.
-  - Horario verano estándar (`CLST UTC-3`, ej. enero): domingo `D` $\rightarrow$ `unlock_at` equivale exactamente a lunes `D+1` `03:01:00Z`.
-  - **Cruce cambio de hora CLT $\rightarrow$ CLST (primera semana septiembre, sábado noche +1h):** domingo siguiente recalculado con `class_sunday_date + 1 día 00:01` resulta en `03:01:00Z` (siempre `00:01` local, nunca `01:01` local).
-  - **Cruce cambio de hora CLST $\rightarrow$ CLT (primera semana abril, sábado noche -1h):** `unlock_at` resulta en `04:01:00Z` (siempre `00:01` local, nunca `23:01` del domingo).
-- **Reprogramación `+7 / -7 días` (`postpone` / `unpostpone`):**
-  - Desplazar `class_sunday_date` en ±7 días calendario a través de fin de semana de cambio de hora DST mantiene `unlock_at` fijo en **`00:01` hora Chile**.
-  - Búsqueda de inicio de lunes en `America/Santiago` (`inicio_lunes_00_00_chile`): `domingo 23:59 Chile` pertenece al domingo anterior; `lunes 00:01 Chile` ya pertenece al lunes actual; el lunes a las `16:00Z` / `17:00Z` (ventana cron `0 16 * * *` UTC) detecta `isMondayInSantiago === true`.
-- **Validación de fecha dominical (`attendance_date`):**
-  - Tabla de decisión: domingo pasado $\rightarrow$ OK; domingo hoy (`America/Santiago`) $\rightarrow$ OK; lunes–sábado $\rightarrow$ rechazado; domingo futuro $\rightarrow$ rechazado; edge `23:30 Chile` del domingo (ya es lunes `02:30Z`/`03:30Z` en UTC!) sigue siendo **domingo hoy** en `America/Santiago`.
-- **Ventana de 3 días calendario desde `MIN(created_at)` (`QA-16`, `QA2-04`):**
-  - Suponga `MIN(created_at)` = martes `2026-05-05 18:00 Chile`:
-    - BVA día `+3` límite superior: viernes `2026-05-08 23:59 Chile` (`fecha_hoy === fecha_creacion + 3`) $\rightarrow$ **Permitido para `TEACHER`**.
-    - BVA día `+4` límite inferior: sábado `2026-05-09 00:01 Chile` (`fecha_hoy === fecha_creacion + 4`) $\rightarrow$ **Bloqueado (`403`) para `TEACHER`**, **Permitido para `SUPER_ADMIN`**.
-    - Caso creado cerca de medianoche (`23:55 Chile`): cuenta por **fecha calendario** en `America/Santiago`, no por `72 * 3600s`, incluso cruzando transición DST de 23h/25h.
-- **Guarda `unpostpone` para `fromLessonNumber === 1` (`QA4-03`):**
-  - El lunes `09:00 AM`, `domingo_semana_en_curso` es ayer domingo: si Lesson 1 había sido corrida +7d al próximo domingo, `-7d` vuelve a ayer domingo ($\ge$ `domingo_semana_en_curso`) $\rightarrow$ **OK**; un segundo `-7d` hacia hace 8 días $\rightarrow$ **Rechazado (`409`)**.
+### 2.5. Zona Horaria `America/Santiago`, DST, Ventana 3 Días y Reglas Docente (`src/lib/timezone.ts`, `src/lib/teacher-rules.ts`)
+*Archivos reales:* `tests/unit/timezone.test.ts` (`6` tests) + casos de DST/calendario en `tests/unit/pdf-gemini.test.ts` — **Criticidad:** `HIGH`
 
-### 2.4. Utilidades de Seguridad, PDF, Gemini, Push y KPIs
-*Archivos de prueba:* `tests/unit/security-utils.test.ts`, `tests/unit/pdf-gemini-push-kpi.test.ts` — **Criticidad:** `HIGH`
+- **Cálculo de `unlock_at` (`computeUnlockAtFromSunday` — lunes `00:01 America/Santiago -> UTC`):**
+  - Horario invierno estándar (`CLT UTC-4`) $\rightarrow$ `04:01:00Z`; verano (`CLST UTC-3`) $\rightarrow$ `03:01:00Z`.
+  - Cruces de cambio de hora abril (`CLST -> CLT`) y septiembre (`CLT -> CLST`): mantiene siempre `00:01` hora local de Chile.
+  - `currentMondayStartUtc` y `currentWeekSundayInSantiago` verificados en transiciones domingo `23:59` / lunes `00:01` Chile.
+- **Validación de fecha dominical (`validatePastOrTodaySunday`):** domingo pasado y domingo hoy $\rightarrow$ OK (incluyendo domingo `23:30 Chile`, que ya es lunes en UTC); lunes–sábado y domingo futuro $\rightarrow$ rechazado.
+- **Ventana de 3 días calendario desde `MIN(created_at)` (`isAttendanceEditWindowOpen`):**
+  - Domingo sin registros (`null`) $\rightarrow$ permitido.
+  - Día `+3` (`23:59 Chile`) $\rightarrow$ permitido para `TEACHER`; día `+4` (`00:01 Chile`) $\rightarrow$ bloqueado para `TEACHER`.
+  - Cuenta por fecha calendario en `America/Santiago` (no por `72 * 3600s`), incluso creando a las `23:55 Chile` cruzando cambio de hora DST.
+- **Elegibilidad de asistencia (`isStudentEligibleForAttendance`, `src/lib/teacher-rules.ts`):** acepta alumnos vigentes en la clase, alumnos con registro histórico previo y alumnos trasladados que pertenecían a la clase en esa fecha.
 
-- **`Origin` / `Referer` (`auth.ts`):** Mismo origen exacto que `APP_URL` $\rightarrow$ OK; `Origin` ausente sin `Referer` válido $\rightarrow$ `403`; `Origin: null` $\rightarrow$ `403`; `Origin: https://evil-5acym.cl` $\rightarrow$ `403`; exención explícita únicamente para `/api/cron/daily`.
-- **Anti-SSRF Web Push (`push.ts`):**
-  - Acepta: `https://fcm.googleapis.com/fcm/send/...`, `https://web.push.apple.com/...`, `https://updates.push.services.mozilla.com/...`, `https://wns2-bl2p.notify.windows.com/...`.
-  - Rechaza (`400`): `http://fcm.googleapis.com/...` (no HTTPS), `https://127.0.0.1/...`, `https://169.254.169.254/...`, `https://fcm.googleapis.com.attacker.com/...`, `https://attacker.com/?target=fcm.googleapis.com`, puertos no estándar o credenciales en URL.
-- **PDF (`pdf.ts`):** Buffer iniciando en `%PDF-1.7` $\rightarrow$ OK; archivo `.exe` o HTML renombrado a `.pdf` $\rightarrow$ falla; extracción sobre texto que contiene portada e **índice inicial con "Lección 1..14"** salta la tabla de contenido y parte en los títulos reales; extracción vacía (`""` / solo saltos) en PDF escaneado retorna estado controlado `{ scannedWarning: true, drafts: [...] }` sin excepción.
-- **Gemini (`gemini.ts` — `QA45-12`):** Respuesta mockeada con `<script>`, Markdown crudo (`**negrita**`) o JSON malformado es rechazada o saneada por el parser + Zod antes de persistir; ante HTTP `429` ejecuta backoff/reintento sin corromper ni perder lecciones ya generadas.
-- **KPIs (`kpis.ts`):** `0` evaluados retorna `0` (nunca `NaN`/`Infinity`); semanas pausadas sin asistencia no distorsionan denominador; alumno sin padres vinculados no infla denominador de `Refuerzo en Casa`; padres `INACTIVE` no inflan denominador de `Apertura`.
+### 2.6. Reglas de Acceso de Padres (`src/lib/parent-rules.ts`)
+*Archivo real:* `tests/unit/parent-access.test.ts` (`5` tests) — **Criticidad:** `HIGH`
+- `isLessonUnlockedForParent` (calendario, `PAUSED`, `FORCE_LOCKED`, `FORCE_UNLOCKED`).
+- `hasReadyParentMaterial` e `isLessonAvailableForParent`: exige desbloqueo **y** material para padres listo (`title`, `biblePassage`, `parentSummary` y `reinforcementQuestions`), ocultando lecciones sin resumen IA incluso si ya pasó el lunes.
+- `validateRequestedStudentIds` y `parentCompleteLessonSchema` (`1..20` UUIDs) + `formatSantiagoDate` sobre `YYYY-MM-DD` sin desfase UTC.
+
+### 2.7. PDF (`unpdf`), Gemini IA, Anti-SSRF Web Push, SW y KPIs
+- **PDF y Gemini (`tests/unit/pdf-gemini.test.ts`, `17` tests):**
+  - `src/lib/pdf.ts`: `hasPdfMagicBytes` (`%PDF-`), salto de portada/índice (con y sin puntos de relleno), `splitUnitPdfTextIntoDrafts` con `lessonCount` dinámico (`1..52`, default `14`, encabezados `Lección|Tema|Clase N` + fallback por párrafos), estado `{ scannedWarning: true, drafts }` en PDF escaneado/vacío y extracción real con `unpdf`.
+  - `src/lib/gemini.ts`: `parseAndValidateGeminiResponse` (rechazo HTML/`<script>`, sanitización Markdown crudo, limpieza de metadata logística tipo `"Tiempo de clase: 60 minutos"`), `extractUnitTitlesWithGemini`, `GeminiConfigError`, `isRateLimitError` + backoff `429`, `isTransientGeminiError` (`503`/`504`/timeout `25s`) y fallback automático de `gemini-3.5-flash` a `gemini-3.5-flash-lite`.
+- **Anti-SSRF Push, Service Worker y Manifest (`tests/unit/push-ssrf.test.ts`, `4` tests):**
+  - `src/lib/push-validation.ts`: acepta solo HTTPS con puerto vacío o `443` en proveedores oficiales (`fcm.googleapis.com`, `android.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`, `*.push.samsungosp.com`); rechaza HTTP, localhost, IPs privadas/link-local, credenciales en URL, puertos no estándar y subdominios engañosos.
+  - Verificación estática de `public/sw.js` (`ed-static-v4`, allowlist sin `/api/*` ni `?_rsc=`) y `public/manifest.webmanifest` + íconos PNG.
+- **KPIs y formateo (`tests/unit/kpis.test.ts`, `3` tests):**
+  - `src/lib/kpi-math.ts`: `computePercentage` (`0`/negativo/`NaN` $\rightarrow$ `0`, redondeo a 1 decimal) y `formatSantiagoDate`/`formatSantiagoDateTime`. *(Las reglas de negocio completas de `calculateKpis` —semanas pausadas, alumno sin padre, padres `INACTIVE`— se prueban sobre BD real en `hito2-admin.test.ts` y `hito5-teacher.test.ts`.)*
 
 ---
 
-## 3. Casos de Pruebas de Integración (`tests/integration/`, Vitest + API + PostgreSQL)
+## 3. Casos de Pruebas de Integración (`tests/integration/`, Vitest + API + PostgreSQL — 7 archivos, 46 tests)
 
-> **Entorno:** BD PostgreSQL aislada `ed_test` (Docker local vía `docker-compose.yml`) con `npm run db:migrate` aplicado, ejecución secuencial (`fileParallelism: false`), invocación directa a handlers (`NextRequest`/`NextResponse`) y *doubles* únicamente para servicios externos de red (Resend, Gemini, Web Push transport, Supabase Storage HTTP en tests).
+> **Entorno:** BD PostgreSQL aislada `ed_test` (Docker local vía `docker-compose.yml`) con `npm run db:migrate` aplicado, ejecución secuencial (`fileParallelism: false`), invocación directa a handlers (`NextRequest`/`NextResponse`) y *doubles* únicamente para servicios externos de red (Resend, Gemini, Web Push transport, Supabase Storage HTTP).
 
-### Hito 0 — Base de Datos, RLS e Idempotencia de `seed.ts`
-1. **Verificación RLS en esquema (`QA45-08`, `QA45-09`):** Consulta sobre `pg_tables WHERE schemaname = 'public'` confirma `rowsecurity = true` en **100% de las tablas** tras `npm run db:migrate`.
-2. **Bloqueo real al rol anónimo (`QA45-09`):** En Docker local se valida ejecutando consultas de lectura/escritura bajo `SET LOCAL ROLE anon` sobre `users`, `students`, `otp_codes`, `sessions` y `audit_logs` esperando denegación o `0` filas (y se repite contra `NEXT_PUBLIC_SUPABASE_ANON_KEY` vía `@supabase/supabase-js` al conectar Supabase en Hito 3 / Fase 6).
-3. **Idempotencia `seed.ts` (`QA45-13`):** Ejecutar `seed.ts` dos veces consecutivas con `SEED_ADMIN_*` crea exactamente 1 Super Admin y 1 clase inicial sin error ni duplicación.
+### Hito 0 — Base de Datos, RLS, Multi-Rol SQL y `seed.ts` (`hito0-rls-seed.test.ts` — 7 tests)
+1. **RLS completo:** `pg_tables WHERE schemaname = 'public'` confirma `rowsecurity = true` en **las 17 tablas** y `src/db/migrate.ts` es idempotente.
+2. **Bloqueo real al rol `anon`:** `SET LOCAL ROLE anon` bloquea `SELECT`, `INSERT` y `DELETE` en **las 17 tablas** `public` (repitiendo la verificación contra `NEXT_PUBLIC_SUPABASE_ANON_KEY` al desplegar en Fase 6).
+3. **`CHECK users_roles_valid_chk`:** rechaza directamente en SQL roles vacíos, duplicados o desconocidos.
+4. **Idempotencia `seed.ts`:** ejecutar dos veces crea exactamente 1 Super Admin y 1 clase inicial (incluyendo manejo de conflicto por email, soporte de RUT `< 1.000.000` y rechazo de RUT inválido).
 
-### Hito 1 — Auth (RUT + OTP + Sesión 30 días + `Origin` + Presencia)
-1. **Anti-enumeración, cooldown y rate limit IP/RUT (`QA-12`, `QA45-11`):**
-   - `POST /api/auth/request-otp` con RUT inexistente, RUT `INACTIVE` y RUT `ACTIVE` devuelven siempre `200 OK` con payload idéntico; segundo intento antes de `60s` respeta cooldown en `rate_limits` sin enviar segundo correo; `6ta` solicitud de mismo RUT en `< 15m` bloquea envío.
-   - **Rate limits por IP:** `16va` solicitud OTP desde misma IP en `< 15m` y `11vo` intento fallido de `verify-otp` desde misma IP en `< 15m` quedan bloqueados por `rate_limits`.
-2. **Atomicidad y fuerza bruta OTP (`QA-10`, `QA-11`):**
-   - `verify-otp` con código erróneo incrementa `attempts` hasta `5`; al 5to fallo el código queda bloqueado incluso si el 6to intento envía el OTP correcto.
-   - **Test de *Race Condition*:** `await Promise.all([verifyOtp(code), verifyOtp(code)])` con OTP válido $\rightarrow$ **exactamente 1** devuelve `200 OK` con cookie de sesión y **1** devuelve fallo (`401`/`400`), existiendo solo 1 fila en `sessions` con `used_at` marcado.
-   - Al solicitar un nuevo OTP, cualquier OTP previo del usuario queda marcado con `used_at` (inválido).
-3. **Validación `Origin` en Route Handlers (`QA45-12`):** `POST` real a mutaciones (ej. `/api/auth/logout`, `/api/push/subscribe`) sin header `Origin`, con `Origin: null` o desde `https://tercero.cl` devuelve `403 Forbidden`; `/api/cron/daily` permanece exento de `Origin` (protegido por `CRON_SECRET`).
-4. **Ciclo de vida sesión, baja e cambio de correo (`QA-11`, `QA-13`, `QA45-13`):**
-   - Cookie válida funciona en `GET /api/auth/me`; tras `POST /api/auth/logout` o revocación por `SUPER_ADMIN`, la misma cookie responde `401`.
-   - Al editar `email` o desactivar usuario (`INACTIVE`) en Admin, sus sesiones previas quedan revocadas (`401`), sus `otp_codes` pendientes quedan invalidados y se registra en `audit_logs`.
-   - Usuario `INACTIVE` con OTP previamente emitido no logra iniciar sesión dentro de la transacción de `verify-otp`.
-5. **Restricciones `PENDING_ONBOARDING` y Presencia (`QA3-06`, `QA-22`):**
-   - Usuario en `PENDING_ONBOARDING` accede a `/api/auth/me`, `/api/auth/onboarding`, `/api/push/subscribe`, `/api/auth/logout`; recibe `403` si llama a `/api/parent/*`, `/api/teacher/*`, `/api/admin/*` o `/api/presence/ping`.
-   - Usuario `ACTIVE` llamando a `POST /api/presence/ping` actualiza `users.last_seen_at` y **no** genera filas en `audit_logs`.
+### Hito 1 — Auth, Sesiones, `Origin`, Multi-Rol `/me` y Presencia (`hito1-auth.test.ts` — 11 tests)
+1. **Anti-enumeración y rate limits:** `POST /api/auth/request-otp` responde `200` idéntico para RUT inexistente/`INACTIVE`/`ACTIVE`; cooldown `60s`; límite `5/15m` por RUT; límites por IP (`16va` OTP y `11va` `verify-otp` $\rightarrow$ `429`); RUT inválido $\rightarrow$ `400`.
+2. **Atomicidad y fuerza bruta OTP:** `verify-otp` bloquea tras `5` intentos fallidos (`used_at`, sin duplicar `OTP_FAILED`); *race condition* `Promise.all` devuelve exactamente `[200, 401]` creando 1 sola sesión; reemitir OTP invalida el anterior; OTP/sesión expirados devuelven `401`.
+3. **Validación `Origin`:** `POST` sin `Origin`, `Origin: null` o desde tercero devuelve `403` en mutaciones (`/api/auth/logout`, `/api/push/subscribe`, etc.); `/api/cron/daily` queda exento.
+4. **Ciclo de sesión, `PENDING_ONBOARDING` y Presencia:** usuario `PENDING_ONBOARDING` recibe `403` en `/api/presence/ping`; tras `POST /api/auth/onboarding` pasa a `ACTIVE`, `POST /api/presence/ping` actualiza `last_seen_at` sin escribir `audit_logs`; `POST /api/auth/logout` (con `pushEndpoint` opcional) revoca la sesión (`401`); usuario `INACTIVE` no puede completar `verify-otp`; `GET /api/auth/me` expone `roles[]` y clases para usuarios multi-rol.
 
-### Hito 2 — Gestión Admin, Historial de Clases y Auditoría
-1. **Unicidad y protección Super Admin:** Crear usuario con RUT o correo duplicado responde `409 Conflict`; el Super Admin intentando auto-desactivarse o cambiar su propio rol recibe `403`/`400`.
-2. **Alta e historial de alumno (`QA2-08`, `QA-07`):** `POST /api/admin/students` crea alumno + fila inicial en `student_class_history (unassigned_at IS NULL)`; al trasladarlo de Clase A a Clase B, cierra `unassigned_at` de Clase A y abre nueva fila para Clase B conservando sus registros previos de `attendance_records` y `lesson_completions`.
-3. **Auditoría paginada (`QA-15`):** `GET /api/admin/audit-logs?limit=51` responde `400`; `limit=50` pagina correctamente; ningún `details` contiene OTPs o tokens.
+### Hito 2 — Gestión Admin, Multi-Rol, Historial de Clases y Auditoría (`hito2-admin.test.ts` — 9 tests)
+1. **RBAC y CRUD Clases/Usuarios:** `403` a no-admin y `400` en `:id` no-UUID; crear/editar/archivar clases; `409` en RUT o email duplicado; auto-protección Super Admin `403`.
+2. **Multi-rol y Guardrails transaccionales (`400`/`403`/`409`):**
+   - Buscadores/asignaciones limpias (`400` al asignar `SUPER_ADMIN` puro a clase o `TEACHER` puro a alumno).
+   - Auto-agregarse `TEACHER`/`PARENT` siendo `SUPER_ADMIN` usa `revokeOtherSessions` preservando la sesión actual.
+   - Guardrails `409` al quitar último `SUPER_ADMIN`, quitar/desactivar `TEACHER` asignado a unidad `ACTIVE`, o quitar `PARENT` con alumnos vinculados.
+   - Cambiar email, cambiar rol de otro usuario, revocar sesiones o pasar a `INACTIVE` revoca sesiones e invalida OTPs pendientes; indicador `isOnline` y reactivación segura (`PENDING_ONBOARDING` si nunca completó onboarding; limpieza de `class_teachers`/`DRAFT` al quitar `TEACHER`).
+3. **Alumnos e historial (`student_class_history`):** alta crea fila inicial (`unassigned_at IS NULL`); traslado Clase A $\rightarrow$ B cierra A y abre B conservando `attendance_records` y `lesson_completions`; baja lógica conserva historial; rechazo de clase `ARCHIVED` y padre `INACTIVE`, aceptación de padre `PENDING_ONBOARDING`; PATCH relacional puro y `{}` $\rightarrow$ `400`.
+4. **Auditoría y KPIs Admin:** `GET /api/admin/audit-logs` (`limit <= 50`, `51` $\rightarrow$ `400`, filtros `action`/`actorUserId`/`actorRole`/`from`/`to`); `GET /api/admin/kpis` (vacío `0`, excluye padres `INACTIVE`, alumnos sin padre y lecciones pausadas).
 
-### Hito 3 — Unidades PDF, IA, Calendario DST y Descarga Profesor
-1. **Listado Admin e índice único `ACTIVE` (`QA-18`, `QA45-13`):** `GET /api/admin/units` retorna unidades `DRAFT`/`ACTIVE`/`FINISHED`; tener 1 unidad `ACTIVE` en Clase A e intentar activar una 2da unidad en Clase A devuelve `409 Conflict`; coexistir `1 DRAFT` + `1 ACTIVE` + `1 FINISHED` en la misma clase funciona sin error.
-2. **Subida segura, IA y reemplazo de `DRAFT` (`QA-01`, `QA3-01`, `QA3-03`, `QA4-02`, `QA45-13`):**
-   - `upload-url` crea unidad `DRAFT` con `pdf_storage_key = NULL`.
-   - `process-pdf` con archivo $> 25\text{ MB}$ o sin `%PDF-` rechaza, elimina el objeto inválido y **mantiene intacto** el `pdf_storage_key` anterior si se trataba de un reemplazo sobre `DRAFT`.
-   - Al validar un nuevo PDF correcto en reemplazo de `DRAFT`, asigna nuevo `pdf_storage_key` y recién ahí elimina el archivo previo en Storage.
-   - `POST /api/admin/lessons/:id/generate` persiste párrafos validados con Zod y registra `LESSON_AI_GENERATE` en `audit_logs`.
-   - `PATCH /api/admin/units/:id` hacia `ACTIVE` rechaza `400` si `pdf_storage_key` es `NULL` o alguna de las 14 lecciones tiene campos/fechas nulas; al activar con éxito, marca `push_sent = true` en lecciones pasadas ya desbloqueadas.
-   - `DELETE /api/admin/units/:id` en `DRAFT` elimina el archivo en Storage.
-3. **Reprogramación `postpone` / `unpostpone` (`QA2-01`, `QA3-03`, `QA4-03`):**
-   - **Caso lunes por la mañana:** Lección `N` con `unlock_at = lunes 00:01` y `push_sent = false`; Super Admin ejecuta `postpone` el lunes `09:00 AM` $\rightarrow$ Lección `N` y siguientes se desplazan `+7 días` (volviendo a quedar bloqueada hasta el próximo lunes `00:01`).
-   - `unpostpone` (`-7 días`) revierte con exactitud; segundo clic consecutivo en `unpostpone` cuando `fromLessonNumber > 1` (colisionaría con `N-1`) o `fromLessonNumber === 1` (bajaría de `domingo_semana_en_curso`) devuelve `409 Conflict`.
+### Hito 3 — Unidades PDF (`N` Dinámico), IA, Programación, Domingos Especiales y Descarga (`hito3-units-pdf-ai.test.ts` — 8 tests)
+1. **Subida segura y `N` dinámico:** `upload-url` crea `DRAFT` con `pdf_storage_key = NULL`; `process-pdf` valida `<= 25 MB` y `%PDF-` (conservando key previo en reemplazo fallido y limpiando objetos corruptos que fallen en `unpdf`), soporta `lessonCount` dinámico (`1..52`), persiste `source_text` en BD (nunca expuesto en `/api/teacher/units`) y realiza swap seguro; `DELETE` en `DRAFT` limpia Storage.
+2. **Generación IA y Publicación (`ACTIVE` / `FINISHED`):**
+   - `POST /api/admin/lessons/:id/generate` usa `rawText` o fallback a `source_text`, valida salida Zod y registra `LESSON_AI_GENERATE`.
+   - `PATCH /api/admin/units/:id` hacia `ACTIVE` (rollback atómico si falla) exige `pdf_storage_key` y todas las lecciones/clases libres completas; marca `push_sent = true` en fechas pasadas.
+   - **Publicación anticipada permitida (`200 OK`):** activar una 2da unidad `ACTIVE` en la misma clase está permitido para que los profesores preparen la unidad siguiente con anticipación; conviven `FINISHED` + `ACTIVE` + `DRAFT` en `GET /api/admin/units` y `GET /api/admin/units?view=summary`.
+   - `FINISHED` bloquea edición/IA de lecciones (`409`); `startSundayDate` con 0 lecciones devuelve `400`.
+3. **Programación flexible (`PUT /schedule`) y Domingos Especiales (`unit_special_sundays`):**
+   - `PUT /api/admin/units/:id/schedule` (`UNIT_SCHEDULE_SAVE`) permite guardar datos parciales en `DRAFT` (fechas/profesores `null`), exige completitud estricta en `ACTIVE`, rechaza profesor de otra clase (`400`) y respeta orden cronológico en `/api/teacher/units`.
+   - `postpone` (`+7d`, incluyendo lunes `09:00 AM` con `push_sent = false`) ordena cronológicamente, desplaza lecciones y domingos especiales posteriores, e **inserta automáticamente un domingo especial `NA` (Sin clase)** en la fecha pivote.
+   - `unpostpone` (`-7d`) limpia automáticamente el `NA` vaciado y devuelve `409 Conflict` si colisiona con `N-1`, si `fromLessonNumber === 1` baja de `domingo_semana_en_curso`, o si el domingo anterior tiene una **`Clase libre` (`FREE`)** con profesor o nota.
+   - DST abril/septiembre mantiene `unlock_at` exacto en `00:01` Chile; cambios manuales (`FORCE_UNLOCKED`/`FORCE_LOCKED`) registran `LESSON_STATUS_CHANGE`.
+4. **Descarga PDF Profesor / Supervisión:** `GET /api/teacher/units/:id/pdf` devuelve `403` para `PARENT`, otra clase o `DRAFT`, y `200` con Signed URL `{ download: true }` + `PDF_DOWNLOAD` para profesor asignado (`ACTIVE`/`FINISHED`) y `SUPER_ADMIN` con `?scope=all`.
 
-### Hito 4 & Hito 5 — RBAC Padres, IDOR Profesor y Asistencia `MIN(created_at)`
-1. **Matriz de Autorización `PARENT` (`QA3-02`, `QA3-07`, `QA4-01`, `QA45-11`):**
-   - `GET /api/parent/units` y `lessons/:id` nunca exponen unidades `DRAFT` ni detalles de lecciones `SCHEDULED` futuras, `PAUSED` o `FORCE_LOCKED` (`403`).
-   - **Mismo guard en mutaciones (`QA4-01`):** `POST /api/parent/lessons/:id/complete` y `POST .../uncomplete` sobre lección bloqueada, pausada o de unidad `DRAFT` devuelven **`403 Forbidden`**.
-   - **Padre sin hijos activos (`QA3-07`, `QA45-11`):** Si **todos** sus hijos están `INACTIVE`, **`GET /api/parent/units` y `GET /api/parent/lessons/:id` devuelven `403 Forbidden`** (mientras `GET /api/auth/me` sigue devolviendo `200`); padre con hijo `ACTIVE` trasladado sí consulta `FINISHED` de clase anterior vía `student_class_history`.
-   - Padre jamás ve `special_care`, `preferences`, asistencias, PDF ni endpoints `/api/teacher/*` o `/api/admin/*` (`403`).
-2. **Visto y Completado con >1 hijo en misma clase (`QA-19`, `QA2-05`, `QA45-11`):**
-   - Abrir la misma lección una 1ra vez crea `lesson_views`; abrirla por **2da vez** actualiza `last_viewed_at` manteniendo intacto `first_viewed_at`.
-   - Padre con 2 hijos en Clase A envía `POST .../complete` con `{ studentIds: [hijo1] }` $\rightarrow$ marca solo `hijo1` (`hijo2` queda pendiente); otro padre vinculado lee `"Completada por [Nombre]"`; `POST .../uncomplete` sobre `[hijo1]` borra completado manteniendo `lesson_views`. Enviar un `studentId` de otro apoderado $\rightarrow$ `403`.
-3. **IDOR Horizontal y Asistencia Profesor (`QA-16`, `QA2-04`, `QA3-04`, `QA45-10`):**
-   - **Matriz IDOR `TEACHER` (asignado solo a Clase A recibe `403 Forbidden`):**
-     - `GET /api/teacher/students/:id` sobre alumno de Clase B $\rightarrow$ `403`.
-     - `GET /api/teacher/lessons/:id/tracking` sobre unidad de Clase B $\rightarrow$ `403`.
-     - `GET /api/teacher/units/:id/pdf` sobre unidad `DRAFT` o de Clase B $\rightarrow$ `403`.
-     - `GET` / `PUT /api/teacher/attendance` sobre Clase B, o `PUT` sobre Clase A incluyendo un `student_id` de Clase B $\rightarrow$ `403`.
-   - `GET /api/teacher/units` excluye `DRAFT`.
-   - Domingo olvidado hace 10 días **sin ningún registro previo** en `attendance_records` $\rightarrow$ `TEACHER` puede **crearlo** por primera vez (`200`), fijando `created_at = now()`.
-   - Tras existir >=1 fila para `(class_id, attendance_date)` con `MIN(created_at)` hace **4 días calendario**: `TEACHER` recibe `403` tanto al modificar un alumno existente como al intentar agregar asistencia para un **alumno recién inscrito sin fila previa** en esa fecha; `SUPER_ADMIN` sí puede guardar generando `ATTENDANCE_ADMIN_OVERRIDE`.
-   - Alumno que asistió el domingo en Clase A y fue trasladado el martes a Clase B (dentro de los 3 días): el profesor de Clase A **sí puede** corregir su asistencia de ese domingo (`200`) gracias a `student_class_history` / `attendance_records`.
+### Hito 4 — Experiencia y RBAC Padres (`hito4-parent.test.ts` — 4 tests)
+1. **Matriz RBAC `PARENT`:** `TEACHER`/`SUPER_ADMIN` puros y `PENDING_ONBOARDING` $\rightarrow$ `403`; `:id` no-UUID $\rightarrow$ `400`; nunca expone `DRAFT`, `specialCare`, `preferences`, PDF ni `biblePassage` en bloqueadas; `GET`, `complete` y `uncomplete` sobre lección futura/`PAUSED`/`FORCE_LOCKED`/`DRAFT` o sin material IA listo $\rightarrow$ `403`; `FORCE_UNLOCKED` $\rightarrow$ `200`.
+2. **Historial de traslados y 0 hijos activos:** alumno trasladado permite ver `FINISHED` de la clase anterior y `ACTIVE` de la actual (bloqueando `ACTIVE` de la anterior); padre con `0` hijos `ACTIVE` recibe `403` en `/api/parent/*` mientras `GET /api/auth/me` sigue en `200`.
+3. **Visto individual y completado selectivo:** 2da visita actualiza `last_viewed_at` conservando `first_viewed_at`; completado selectivo con 2 hijos en la misma clase sincroniza entre ambos padres; idempotencia sin duplicar `audit_logs`; `uncomplete` conserva `lesson_views`; `studentId` ajeno $\rightarrow$ `403`.
 
-### Hito 6 — Cron Diario y Web Push
-1. **`GET /api/cron/daily` y conservación de sesiones activas (`QA45-11`):** Header ausente o `CRON_SECRET` inválido $\rightarrow$ `401`/`403`. En día distinto a lunes ejecuta `SELECT 1` y elimina **solo** filas expiradas de `otp_codes`, `rate_limits` y sesiones vencidas/revocadas antiguas, **manteniendo intactas las sesiones activas vigentes**, sin enviar Push.
-2. **Envío lunes agrupado:** Dos lecciones desbloqueadas ese lunes en dos clases distintas donde un padre tiene 2 hijos activos $\rightarrow$ el padre recibe **exactamente 1 notificación agrupada**; padres con hijos en otra clase, padres con push inactivo, lecciones `PAUSED`/`FORCE_LOCKED` o de unidades `DRAFT`/`FINISHED` **no** reciben Push; ante respuesta `410 Gone` del endpoint Push, la suscripción se elimina de `push_subscriptions`.
-3. **Logout + Push (`QA-04`):** Al ejecutar `DELETE /api/push/subscribe` desde logout, se elimina la suscripción del navegador para esa cuenta; si otro usuario inicia sesión en el mismo navegador y activa Push, el `UPSERT` por `endpoint` reasigna la suscripción al nuevo `user_id`.
+### Hito 5 — Módulo Profesor, IDOR, Asistencia `MIN(created_at)` y Supervisión Admin (`hito5-teacher.test.ts` — 4 tests)
+1. **Matriz IDOR horizontal `TEACHER`:** asignado a Clase A recibe `403` sobre Clase B en `students/:id`, `lessons/:id/tracking`, `units/:id/pdf`, `GET`/`PUT attendance` (incluyendo `studentId` de Clase B) y `kpis`; `GET /api/teacher/units` excluye `DRAFT` e incluye lecciones futuras y `specialSundays`; `PARENT` bloqueado (`403`).
+2. **Asistencia, ventana 3 días y Supervisión `?scope=all`:**
+   - Domingo olvidado (>10 días sin registro previo) $\rightarrow$ `TEACHER` crea por primera vez (`200`); fecha no-domingo $\rightarrow$ `400`.
+   - Tras `MIN(created_at)` hace 4 días calendario: `TEACHER` recibe `403` tanto al editar como al agregar alumno nuevo; alumno trasladado dentro de los 3 días sigue editable por su profesor anterior (`200`).
+   - `SUPER_ADMIN` sin `?scope=all` recibe `403` en clase no asignada; con `?scope=all` guarda fuera de plazo (`override: true`, `ATTENDANCE_ADMIN_OVERRIDE`) y dentro de plazo (`override: false`, `ATTENDANCE_SAVE`); `historyStudents` expone `INACTIVE` y `transferredOut: true`.
+3. **KPIs y tracking multi-rol:** padre con roles `TEACHER+PARENT` contabiliza correctamente en tracking/KPIs, excluyendo padres `INACTIVE` y alumnos sin padre.
+
+### Hito 6 — Cron Diario y Web Push (`hito6-cron-push.test.ts` — 3 tests)
+1. **`GET /api/cron/daily`:** `CRON_SECRET` ausente/inválido $\rightarrow$ `401`; exento de `Origin`; en día distinto a lunes ejecuta `SELECT 1` y limpia solo `otp_codes`/`rate_limits` expirados y sesiones vencidas o revocadas con >7 días, preservando sesiones activas vigentes.
+2. **Push lunes agrupado:** padre con 2 hijos en 2 clases recibe exactamente **1 notificación agrupada** con cuerpo neutro (sin nombres de menores); excluye `DRAFT`/`FINISHED`/`PAUSED`/`FORCE_LOCKED`, lecciones sin material IA listo, padres `INACTIVE`, hijos `INACTIVE` y otras clases; ante `410 Gone` (o `404 Not Found`) elimina la suscripción de `push_subscriptions`; marca `push_sent = true`.
+3. **Suscripción Push y Logout:** `POST /api/push/subscribe` aplica anti-SSRF (`400`), `Origin` (`403`), permite `PENDING_ONBOARDING` (`200`) y reasigna `endpoint` por `UPSERT` al cambiar de usuario; `DELETE /api/push/subscribe` y `POST /api/auth/logout` (con `pushEndpoint`) desvinculan la suscripción.
 
 ---
 
 ## 4. Protocolo Manual E2E, Seguridad HTTP y PWA (Dispositivos Reales)
 
-Ejecutar antes de pasar a producción (cierre de **Hito 6** y base de validación en celular real):
+Ejecutar antes de cerrar la **Fase 5** y pasar a producción (**Fase 6**):
 
 | # | Prueba en Dispositivo / Navegador | Pasos de verificación | Criterio de éxito |
 | :---: | :--- | :--- | :--- |
-| **E2E-01** | **Android Chrome (PWA + Ruteo por Rol + Push)** | Instalar desde banner/menú $\rightarrow$ abrir `/` $\rightarrow$ login RUT (pegando `" 12.345.678-5 "`) + OTP $\rightarrow$ Onboarding $\rightarrow$ activar Push $\rightarrow$ verificar también login con `TEACHER` y `SUPER_ADMIN` en `/` y `/perfil`. | RUT no pierde el `-5` al pegar; `/` enruta según rol y `/perfil` funciona para los 3 roles; llega Push con texto neutro sin nombres de menores. |
-| **E2E-02** | **iPhone Safari (sin instalar vs instalada)** | 1) Abrir URL directo en Safari sin instalar y entrar a Onboarding. 2) Agregar a Pantalla de Inicio $\rightarrow$ abrir desde ícono (`standalone`) $\rightarrow$ activar Push en `/perfil`. | Paso 1 muestra guía iOS sin bloquear ni dar error JS en Onboarding; paso 2 activa Push correctamente y abre sin barra Safari. |
-| **E2E-03** | **Descarga PDF en iOS *standalone*** | Iniciar sesión como Profesor en iPhone *standalone* $\rightarrow$ `/profesor/lecciones` $\rightarrow$ tocar *"Descargar PDF de la Unidad"*. | Archivo descarga/abre limpio mediante Signed URL con `{ download: true }`, sin dejar la PWA atrapada sin navegación. |
-| **E2E-04** | **CSP, Cabeceras, `robots.txt` y SW Post-Logout (`QA45-12`)** | Verificar `GET /robots.txt`, headers HTTP en DevTools y `Application -> Cache Storage` tras navegar y ejecutar `Logout`. | `GET /robots.txt` responde `Disallow: /`; headers incluyen `CSP` con *nonce* (sin `'unsafe-inline'` en `script-src`), `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `X-Robots-Tag: noindex, nofollow`; SW cachea **solo** estáticos (`/_next/static/*`, `/icons/*`, `/offline.html`), cero `/api/*`, cero `?_rsc=`; cero fugas offline post-logout. |
-| **E2E-05** | **UI/UX Táctil y Salida Gemini** | Revisar pantalla de lección en móvil `375px` (`iPhone SE`) y vista `/admin/unidades` al procesar un PDF de 14 lecciones. | Botones `>= 44px`, contraste limpio blanco/naranjo, resumen en párrafos limpios sin `**` crudos, progreso `1/14..14/14` fluido y botón *"Reintentar fallidas"* operativo ante HTTP `429`. |
+| **E2E-01** | **Android Chrome (PWA + Multi-Rol + Push)** | Instalar PWA $\rightarrow$ abrir `/` $\rightarrow$ login RUT (pegando `" 12.345.678-5 "`) + OTP $\rightarrow$ Onboarding $\rightarrow$ activar Push $\rightarrow$ probar cuenta **multi-rol** (2–3 roles): cambiar modo en `AppHeader`, visitar `/lecciones`, `/profesor/asistencia`, `/admin/supervision/asistencia` y `/perfil?mode=`. | Pegado de RUT conserva `-5`; alertas de RUT vacío/inválido no mueven el botón; selector multi-rol cambia de contexto sin error; llega Push neutro abriendo `/lecciones`. |
+| **E2E-02** | **iPhone Safari (sin instalar vs instalada)** | 1) Abrir URL directo en Safari sin instalar y recorrer Login + Onboarding. 2) Agregar a Pantalla de Inicio $\rightarrow$ abrir desde ícono (`standalone`, logo ACyM) $\rightarrow$ activar Push en `/perfil`. | Paso 1 muestra guía iOS sin bloquear ni lanzar error JS; paso 2 abre sin barra Safari, ícono nítido y Push operativo. |
+| **E2E-03** | **Descarga PDF en iOS *standalone*** | Iniciar sesión como Profesor (o Admin en `/admin/supervision/lecciones`) en iPhone *standalone* $\rightarrow$ `/profesor/lecciones` $\rightarrow$ tocar *"Descargar PDF"*. | Descarga/abre limpio mediante Signed URL `{ download: true }`, sin dejar la PWA atrapada sin navegación. |
+| **E2E-04** | **CSP, Cabeceras, `robots.txt` y SW Post-Logout** | En despliegue HTTPS (producción/preview), revisar `GET /robots.txt`, headers HTTP en DevTools y `Application -> Cache Storage` tras navegar y ejecutar `Logout`. | `GET /robots.txt` responde `Disallow: /`; headers incluyen `CSP` con *nonce* (sin `'unsafe-inline'` en `script-src`), `Strict-Transport-Security` (en producción), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `X-Robots-Tag: noindex, nofollow`; SW (`ed-static-v4`) cachea **solo** estáticos (`/_next/static/*`, `/icons/*`, `/manifest.webmanifest`, `/offline.html`), cero `/api/*`, cero `?_rsc=`; cero fugas offline post-logout. |
+| **E2E-05** | **UI/UX Táctil (`375px` + Desktop) y Flujo Admin PDF/IA** | 1) **Admin (`/admin/clases` y `/admin/clases/programacion`):** subir PDF con `N` lecciones dinámicas, generar IA (`1/N..N/N`, reintento ante `429`), probar `Clase libre`/`Sin clase` y publicar. 2) **Profesor (`/profesor/asistencia`, `/profesor/alumnos`, `/profesor/lecciones`):** tarjetas 2 filas en `375px` / 1 fila desktop, `"Todos presentes"` sin sobrescribir ausentes, `DatePicker` ACyM, `ConfirmDialog` cambios sin guardar, Historial por domingo en `BottomSheetModal`, calendario por alumno (`StudentAttendanceCalendar`), Ficha Interna en `BottomSheetModal` sin taparse por `BottomNav` y unidades finalizadas colapsadas. 3) **Padres (`/lecciones/[id]`):** estado `Completada` (acordeón detalle) vs `Pendiente` alineado, 1 hijo vs ≥2 hijos, párrafos limpios sin `**` crudos. | Todos los controles táctiles `>= 44px`, sin desbordes ni solapamientos en `375px`, cero `<input type="date">` nativos, contraste blanco/naranjo ACyM y flujo IA/publicación fluido. |
 
 ---
 
-## 5. Ejecución en Paralelo por Hito (Definición de Terminado)
+## 5. Estado de Cobertura, DoD por Hito y Brechas Detectadas
 
-Para no acumular deuda de pruebas al final de la codificación, ningún hito se da por terminado sin pasar sus checks correspondientes:
+### 5.1. Matriz de Cierre por Hito (Verificada el 24-11-2026)
 
-| Hito | Pruebas obligatorias antes de pasar al siguiente hito |
-| :--- | :--- |
-| **Hito 0** | `npm test` + `npm run test:integration` separados (`fileParallelism: false`, alias `@`) + `npm run db:migrate` en Docker (`ed_dev`/`ed_test`) verificando `rowsecurity = true` y denegación real RLS al rol `anon`, `seed.ts` idempotente y CSP con *nonce* + `offline.html` *(bucket `unit-pdfs` en Supabase se verifica en Hito 3/Fase 6)*. |
-| **Hito 1** | Suites unitarias `rut.test.ts` (Mod 11 exacto) + `validators.test.ts` + integración Auth (rate limit IP/RUT, race condition OTP, `Origin`, `PENDING_ONBOARDING` sin `presence/ping`, cambio de email revoca sesión) + ruteo `/` por rol y `/perfil` en verde. |
-| **Hito 2** | Integración CRUD Admin (unicidad `409`, `student_class_history` desde alta inicial, revocación/invalidación OTP al pasar a `INACTIVE`, paginación logs `<= 50`) en verde. |
-| **Hito 3** | Suites `pdf-gemini-push-kpi.test.ts` (salto índice PDF, `<script>`/`**`/`429` en `gemini.ts`) + integración PDF/IA/Calendario (`GET /api/admin/units`, `DRAFT` nullable, swap seguro, `LESSON_AI_GENERATE`, índice parcial `ACTIVE`, `postpone` lunes AM, `unpostpone` `409` con DST) en verde. |
-| **Hito 4** | Integración RBAC Padres (`DRAFT`/futuro/pausado `403` en `GET`/`complete`/`uncomplete`, `403` si `0` hijos `ACTIVE`, conservación `first_viewed_at` en 2da vista, modal por hijo en misma clase) en verde. |
-| **Hito 5** | Suite `timezone.test.ts` (DST CLT/CLST + `MIN(created_at)`) + integración Profesor (IDOR horizontal completo `TEACHER`, `GET /api/teacher/units`, domingo olvidado, bloqueo al día `+4`, traslado dentro de 3 días) en verde. |
-| **Hito 6** | Integración Cron/Push (`CRON_SECRET`, conservación sesiones activas, agrupación por padre, SSRF `new URL`, `410 Gone`) + **Checklist Manual Móvil §4 (`E2E-01` a `E2E-05`)** completado sin fallos críticos. |
+| Hito | Suites automatizadas reales | Estado |
+| :--- | :--- | :---: |
+| **Hito 0** | `hito0-seguridad-http.test.ts` (9) + `hito0-rls-seed.test.ts` (7) | ✅ En verde |
+| **Hito 1** | `rut.test.ts` (12) + `validators.test.ts` (43) + `security-origin.test.ts` (17) + `hito1-auth.test.ts` (11) | ✅ En verde |
+| **Hito 2** | `hito2-admin.test.ts` (9) | ✅ En verde |
+| **Hito 3** | `pdf-gemini.test.ts` (17) + `hito3-units-pdf-ai.test.ts` (8) | ✅ En verde |
+| **Hito 4** | `parent-access.test.ts` (5) + `hito4-parent.test.ts` (4) | ✅ En verde |
+| **Hito 5** | `timezone.test.ts` (6) + `kpis.test.ts` (3) + `hito5-teacher.test.ts` (4) | ✅ En verde |
+| **Hito 6** | `push-ssrf.test.ts` (4) + `hito6-cron-push.test.ts` (3) + **Checklist E2E §4 (`E2E-01..05`)** | 🟡 Tests OK · Pendiente E2E móvil |
+
+### 5.2. Brechas de Borde Auditadas y Cerradas (✅ 7/7)
+Durante la auditoría del código real frente a `tests/`, se identificaron y cerraron **7 casos de borde** adicionales:
+1. ✅ **`tests/integration/hito4-parent.test.ts`:** usuario multi-rol (`["SUPER_ADMIN", "TEACHER", "PARENT"]`) accediendo, completando y desmarcando en `/api/parent/*`.
+2. ✅ **`tests/integration/hito6-cron-push.test.ts`:** Push lunes agrupado para padre multi-rol (`["TEACHER", "PARENT"]`) verificando `payload.url === "/lecciones"` y limpieza `410 Gone`.
+3. ✅ **`tests/integration/hito5-teacher.test.ts`:** separación `scope=assigned` vs `?scope=all` para `SUPER_ADMIN+TEACHER` en `/classes`, `/units`, `/kpis`, `/students/:id` y `/tracking`, y bloqueo `403` para `TEACHER` puro con `?scope=all`.
+4. ✅ **`tests/integration/hito3-units-pdf-ai.test.ts`:** `PUT /schedule` en `ACTIVE` rechaza `400` una `Clase libre` (`FREE`) sin profesor asignado y rechaza `400` asignar un `SUPER_ADMIN` puro (sin rol `TEACHER`) a lección o `Clase libre`.
+5. ✅ **`tests/integration/hito2-admin.test.ts`:** verificación de que ningún `audit_logs.details` persista códigos OTP ni tokens de sesión en texto plano.
+6. ✅ **`tests/integration/hito1-auth.test.ts`:** bloqueo `403` de usuario `PENDING_ONBOARDING` multi-rol contra `/api/teacher/classes` y `/api/admin/users` (además de `/api/presence/ping` y `/api/parent/*`).
+7. ✅ **`tests/unit/timezone.test.ts`:** test unitario directo de `isMondayInSantiago` en ventana cron (`16:00Z`/`17:00Z` en CLT y CLST) y rechazo de domingo `23:59` Chile.
 
 ---
 
-## 6. Siguiente Fase
+## 6. Cierre de Fase 5 y Siguiente Fase
 
-Una vez revisada y aprobada esta estrategia de pruebas, iniciaremos la **Fase 4: Codificación (`Hito 0 -> Hito 6`)** ejecutando estas pruebas hito por hito en paralelo, para finalmente documentar el despliegue productivo en **Fase 6 (`06-implementacion-y-despliegue.md`)**.
+Con el 100% de las pruebas automatizadas en verde (`116/116` unitarias y `46/46` de integración), restan únicamente dos pasos para cerrar formalmente la **Fase 5 (QA)** y avanzar a la **Fase 6: Implementación y Despliegue (`docs/06-implementacion-y-despliegue.md`)**:
+1. Completar el protocolo manual **§4 (`E2E-01` a `E2E-05`)** en dispositivos reales Android/iOS (incluyendo Smoke HTTP/CSP/SW sobre despliegue preview/producción).
+2. Actualizar el tablero de **Hito 6** en [04-codificacion.md](./04-codificacion.md) a ✅ y comenzar la **Fase 6** (BD producción Supabase, Resend + DNS `5acym.cl`, llaves `VAPID`/`CRON_SECRET`/`OTP_PEPPER` y despliegue en Vercel Hobby).
