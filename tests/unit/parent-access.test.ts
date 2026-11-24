@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isLessonUnlockedForParent, validateRequestedStudentIds } from "@/lib/parent-rules";
+import {
+  hasReadyParentMaterial,
+  isLessonAvailableForParent,
+  isLessonUnlockedForParent,
+  validateRequestedStudentIds,
+} from "@/lib/parent-rules";
 import { formatSantiagoDate } from "@/lib/timezone";
 import { parentCompleteLessonSchema } from "@/lib/validators";
 
@@ -51,5 +56,25 @@ describe("Hito 4 — Lógica de desbloqueo y selección de alumnos para padres",
     expect(formatSantiagoDate("2026-05-10")).toBe("10-05-2026");
     expect(formatSantiagoDate("2026-01-11")).toBe("11-01-2026");
     expect(formatSantiagoDate("2026-05-11T04:01:00.000Z")).toBe("11-05-2026");
+  });
+
+  it("oculta a padres lecciones activadas sin material IA listo aunque la fecha ya haya pasado", () => {
+    const readyMaterial = {
+      biblePassage: "Salmo 23:1",
+      parentSummary: ["Dios cuida a nuestra familia cada semana con su fidelidad y amor."],
+      reinforcementQuestions: ["¿Cómo cuida Dios de ti?", "¿Por qué podemos confiar en Él?"],
+    };
+    expect(hasReadyParentMaterial(readyMaterial)).toBe(true);
+    expect(hasReadyParentMaterial({ biblePassage: null, parentSummary: null, reinforcementQuestions: null })).toBe(false);
+
+    expect(
+      isLessonAvailableForParent({ scheduleStatus: "SCHEDULED", unlockAt: pastUnlock, ...readyMaterial }, now),
+    ).toBe(true);
+    expect(
+      isLessonAvailableForParent(
+        { scheduleStatus: "FORCE_UNLOCKED", unlockAt: pastUnlock, biblePassage: null, parentSummary: null },
+        now,
+      ),
+    ).toBe(false);
   });
 });

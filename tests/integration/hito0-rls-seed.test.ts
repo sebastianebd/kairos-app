@@ -35,7 +35,7 @@ afterAll(async () => {
 describe("Hito 0 — RLS", () => {
   it("rowsecurity = true en el 100% de las tablas de public tras db:migrate", async () => {
     const rows = await sql`SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public'`;
-    expect(rows.length).toBe(16);
+    expect(rows.length).toBe(17);
     expect(rows.filter((r) => !r.rowsecurity)).toEqual([]);
   });
 
@@ -43,11 +43,11 @@ describe("Hito 0 — RLS", () => {
     expect(() => assertScriptOk("src/db/migrate.ts")).not.toThrow();
   });
 
-  it("el rol anon no puede leer, insertar ni eliminar en ninguna de las 16 tablas public", async () => {
+  it("el rol anon no puede leer, insertar ni eliminar en ninguna de las 17 tablas public", async () => {
     const tables = await sql<{ tablename: string }[]>`
       SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
     `;
-    expect(tables.length).toBe(16);
+    expect(tables.length).toBe(17);
 
     const denied = async (query: string) => {
       try {
@@ -77,15 +77,28 @@ describe("Hito 0 — seed idempotente y validación de RUT", () => {
     // Segundo intento con otro RUT pero mismo email: no debe fallar por constraint único en email
     assertScriptOk("src/db/seed.ts", { SEED_ADMIN_RUT: "987.654-5" });
 
-    const [{ n: admins }] = await sql`SELECT count(*)::int AS n FROM users WHERE role = 'SUPER_ADMIN'`;
+    const [{ n: admins }] = await sql`SELECT count(*)::int AS n FROM users WHERE 'SUPER_ADMIN' = ANY(roles)`;
     const [{ n: classes }] = await sql`SELECT count(*)::int AS n FROM classes`;
-    const [admin] = await sql`SELECT rut, status FROM users WHERE role = 'SUPER_ADMIN'`;
+    const [admin] = await sql`SELECT rut, status, roles FROM users WHERE 'SUPER_ADMIN' = ANY(roles)`;
     const expectedRut = (process.env.SEED_ADMIN_RUT ?? "").replace(/[.\s]/g, "").toUpperCase();
 
     expect(admins).toBe(1);
     expect(classes).toBe(1);
     expect(admin.status).toBe("ACTIVE");
     expect(admin.rut).toBe(expectedRut);
+    expect(admin.roles).toEqual(["SUPER_ADMIN"]);
+  });
+
+  it("CHECK users_roles_valid_chk rechaza roles vacíos, duplicados o desconocidos en SQL directo", async () => {
+    await sql`TRUNCATE users CASCADE`;
+    const expectCheckFail = async (rolesArr: string[]) => {
+      await expect(
+        sql`INSERT INTO users (rut, full_name, email, roles, status) VALUES ('12345670-K', 'Test Check', 'chk@example.com', ${rolesArr}::text[], 'ACTIVE')`,
+      ).rejects.toMatchObject({ code: "23514" });
+    };
+    await expectCheckFail([]);
+    await expectCheckFail(["TEACHER", "TEACHER"]);
+    await expectCheckFail(["ADMIN"]);
   });
 
   it("acepta RUT real < 1.000.000 (7 chars limpios) con formato visual y DV minúsculo", async () => {

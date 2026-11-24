@@ -1,7 +1,19 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getClientIp } from "@/lib/http";
-import { checkOrigin, homePathForRole, isAllowedOrigin, sessionCookieName, sessionCookieOptions } from "@/lib/security";
+import {
+  checkOrigin,
+  getPrimaryRole,
+  hasAnyRole,
+  hasRole,
+  homePathForRoles,
+  isAllowedOrigin,
+  normalizeRoles,
+  sameRoleSet,
+  sessionCookieName,
+  sessionCookieOptions,
+  type Role,
+} from "@/lib/security";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -42,10 +54,28 @@ describe("Hito 1 — Origin / Referer y cookie segura", () => {
     expect(sessionCookieOptions().secure).toBe(false);
   });
 
-  it("resuelve la ruta inicial correcta según rol", () => {
-    expect(homePathForRole("SUPER_ADMIN")).toBe("/admin");
-    expect(homePathForRole("TEACHER")).toBe("/profesor/asistencia");
-    expect(homePathForRole("PARENT")).toBe("/");
+  it.each<{ roles: Role[]; primary: Role; home: string }>([
+    { roles: ["SUPER_ADMIN"], primary: "SUPER_ADMIN", home: "/admin" },
+    { roles: ["TEACHER"], primary: "TEACHER", home: "/profesor/asistencia" },
+    { roles: ["PARENT"], primary: "PARENT", home: "/lecciones" },
+    { roles: ["SUPER_ADMIN", "TEACHER"], primary: "SUPER_ADMIN", home: "/admin" },
+    { roles: ["PARENT", "SUPER_ADMIN"], primary: "SUPER_ADMIN", home: "/admin" },
+    { roles: ["PARENT", "TEACHER"], primary: "TEACHER", home: "/profesor/asistencia" },
+    { roles: ["PARENT", "TEACHER", "SUPER_ADMIN"], primary: "SUPER_ADMIN", home: "/admin" },
+  ])("resuelve jerarquía y ruta inicial para $roles -> $home", ({ roles, primary, home }) => {
+    expect(getPrimaryRole(roles)).toBe(primary);
+    expect(homePathForRoles(roles)).toBe(home);
+    expect(normalizeRoles(roles)[0]).toBe(primary);
+  });
+
+  it("helpers multi-rol hasRole, hasAnyRole y sameRoleSet funcionan agnósticos del orden", () => {
+    const user = { roles: ["PARENT", "TEACHER"] as Role[] };
+    expect(hasRole(user, "TEACHER")).toBe(true);
+    expect(hasRole(user, "SUPER_ADMIN")).toBe(false);
+    expect(hasAnyRole(user, ["SUPER_ADMIN", "TEACHER"])).toBe(true);
+    expect(hasAnyRole(user, ["SUPER_ADMIN"])).toBe(false);
+    expect(sameRoleSet(["PARENT", "TEACHER"], ["TEACHER", "PARENT"])).toBe(true);
+    expect(sameRoleSet(["PARENT"], ["TEACHER"])).toBe(false);
   });
 
   it("getClientIp prioriza x-vercel-forwarded-for y x-real-ip antes que x-forwarded-for", () => {

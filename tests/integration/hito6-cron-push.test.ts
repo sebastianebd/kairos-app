@@ -45,7 +45,8 @@ async function createUserWithSession(opts: {
   rut: string;
   fullName: string;
   email: string;
-  role: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  role?: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  roles?: ("SUPER_ADMIN" | "TEACHER" | "PARENT")[];
   status?: "ACTIVE" | "INACTIVE" | "PENDING_ONBOARDING";
   expiresOffsetMs?: number;
   revokedAt?: Date | null;
@@ -57,7 +58,7 @@ async function createUserWithSession(opts: {
       rut: opts.rut,
       fullName: opts.fullName,
       email: opts.email,
-      role: opts.role,
+      roles: opts.roles ?? [opts.role ?? "PARENT"],
       status: effectiveStatus,
       onboardedAt: effectiveStatus === "ACTIVE" ? new Date() : null,
     })
@@ -190,7 +191,7 @@ describe("Hito 6 — Cron Diario y Web Push Agrupado", () => {
       rut: "22222222-2",
       fullName: "Padre Dos Clases",
       email: "pm@test.cl",
-      role: "PARENT",
+      roles: ["TEACHER", "PARENT"],
     });
     const { user: parentGone } = await createUserWithSession({
       rut: "33333333-3",
@@ -314,21 +315,40 @@ describe("Hito 6 — Cron Diario y Web Push Agrupado", () => {
     const [l1, l2] = await db
       .insert(lessons)
       .values([
-        { unitId: u1.id, lessonNumber: 1, title: "L1", scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
-        { unitId: u2.id, lessonNumber: 1, title: "L2", scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
-        // Pausada / bloqueada / draft / finalizada no deben disparar push
-        { unitId: u3.id, lessonNumber: 1, title: "L3 Paused", scheduleStatus: "PAUSED", unlockAt: monday0001Utc },
-        { unitId: u3.id, lessonNumber: 2, title: "L3 Locked", scheduleStatus: "FORCE_LOCKED", unlockAt: monday0001Utc },
-        { unitId: u4.id, lessonNumber: 1, title: "L4 Draft", scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
-        { unitId: u5.id, lessonNumber: 1, title: "L5 Fin", scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
+        {
+          unitId: u1.id,
+          lessonNumber: 1,
+          title: "L1",
+          biblePassage: "Génesis 1:1",
+          parentSummary: ["Dios creó todo el universo con su palabra y sabiduría perfecta."],
+          reinforcementQuestions: ["¿Quién creó el mundo?", "¿Qué parte de la creación te gusta más?"],
+          scheduleStatus: "SCHEDULED",
+          unlockAt: monday0001Utc,
+        },
+        {
+          unitId: u2.id,
+          lessonNumber: 1,
+          title: "L2",
+          biblePassage: "Salmo 23:1",
+          parentSummary: ["Dios cuida y acompaña a sus hijos como un pastor fiel cada día."],
+          reinforcementQuestions: ["¿Por qué confiamos en Dios?", "¿Cómo podemos orar en casa?"],
+          scheduleStatus: "SCHEDULED",
+          unlockAt: monday0001Utc,
+        },
+        // Sin resumen IA generado todavía, pausada, bloqueada, draft y finalizada no deben disparar push
+        { unitId: u1.id, lessonNumber: 2, title: "L1 Sin Resumen", scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
+        { unitId: u3.id, lessonNumber: 1, title: "L3 Paused", biblePassage: "Juan 1:1", parentSummary: ["Resumen suficiente para prueba pausada en clase tres."], reinforcementQuestions: ["¿Pregunta 1 válida?", "¿Pregunta 2 válida?"], scheduleStatus: "PAUSED", unlockAt: monday0001Utc },
+        { unitId: u3.id, lessonNumber: 2, title: "L3 Locked", biblePassage: "Juan 1:2", parentSummary: ["Resumen suficiente para prueba bloqueada en clase tres."], reinforcementQuestions: ["¿Pregunta 1 válida?", "¿Pregunta 2 válida?"], scheduleStatus: "FORCE_LOCKED", unlockAt: monday0001Utc },
+        { unitId: u4.id, lessonNumber: 1, title: "L4 Draft", biblePassage: "Juan 1:3", parentSummary: ["Resumen suficiente para prueba borrador en clase cuatro."], reinforcementQuestions: ["¿Pregunta 1 válida?", "¿Pregunta 2 válida?"], scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
+        { unitId: u5.id, lessonNumber: 1, title: "L5 Fin", biblePassage: "Juan 1:4", parentSummary: ["Resumen suficiente para prueba finalizada en clase cinco."], reinforcementQuestions: ["¿Pregunta 1 válida?", "¿Pregunta 2 válida?"], scheduleStatus: "SCHEDULED", unlockAt: monday0001Utc },
       ])
       .returning();
 
-    const deliveries: { userId: string; body: string }[] = [];
+    const deliveries: { userId: string; body: string; url: string }[] = [];
     const result = await runDailyCron({
       now: mondayNoonUtc,
       sendPush: async (sub, payload) => {
-        deliveries.push({ userId: sub.userId, body: payload.body });
+        deliveries.push({ userId: sub.userId, body: payload.body, url: payload.url });
         if (sub.endpoint.includes("gone-sub")) return "gone";
         return "sent";
       },
@@ -350,6 +370,7 @@ describe("Hito 6 — Cron Diario y Web Push Agrupado", () => {
     expect(deliveries.find((d) => d.userId === parentInactive.id)).toBeUndefined();
     expect(deliveries.find((d) => d.userId === parentOfInactiveChild.id)).toBeUndefined();
     expect(deliveries[0].body).toBe("Escuela Dominical: Nueva lección disponible para repasar en casa");
+    expect(deliveries[0].url).toBe("/lecciones");
 
     // Suscripción 410 Gone eliminada; suscripción válida intacta
     const subsAfter = await db.select().from(pushSubscriptions);

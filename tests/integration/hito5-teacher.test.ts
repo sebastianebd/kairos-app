@@ -48,7 +48,8 @@ async function createUserSession(opts: {
   rut: string;
   fullName: string;
   email: string;
-  role: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  role?: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  roles?: ("SUPER_ADMIN" | "TEACHER" | "PARENT")[];
 }) {
   const [user] = await db
     .insert(users)
@@ -56,7 +57,7 @@ async function createUserSession(opts: {
       rut: opts.rut,
       fullName: opts.fullName,
       email: opts.email,
-      role: opts.role,
+      roles: opts.roles ?? [opts.role ?? "TEACHER"],
       status: "ACTIVE",
       onboardedAt: new Date(),
     })
@@ -428,9 +429,22 @@ describe("Hito 5 — Módulo Profesor, IDOR Horizontal y Asistencia MIN(created_
     );
     expect(expiredNewStudent.status).toBe(403);
 
-    // SUPER_ADMIN sí puede corregir y agregar alumno omitido, registrando ATTENDANCE_ADMIN_OVERRIDE
-    const adminOverride = await putTeacherAttendanceHandler(
+    // SUPER_ADMIN sí puede corregir y agregar alumno omitido vía ?scope=all (Supervisión), registrando ATTENDANCE_ADMIN_OVERRIDE
+    const adminNoScope = await putTeacherAttendanceHandler(
       req("/api/teacher/attendance", {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          classId: classA.id,
+          attendanceDate: sunday14DaysAgo,
+          records: [{ studentId: studentOld.id, isPresent: false }],
+        },
+      }),
+    );
+    expect(adminNoScope.status).toBe(403);
+
+    const adminOverride = await putTeacherAttendanceHandler(
+      req("/api/teacher/attendance?scope=all", {
         method: "PUT",
         cookie: adminCookie,
         body: {
@@ -497,7 +511,7 @@ describe("Hito 5 — Módulo Profesor, IDOR Horizontal y Asistencia MIN(created_
     expect(openJson.selectedDate.canEdit).toBe(true);
 
     const adminInWindow = await putTeacherAttendanceHandler(
-      req("/api/teacher/attendance", {
+      req("/api/teacher/attendance?scope=all", {
         method: "PUT",
         cookie: adminCookie,
         body: {
@@ -529,8 +543,8 @@ describe("Hito 5 — Módulo Profesor, IDOR Horizontal y Asistencia MIN(created_
     const [parentActive, parentInactive] = await db
       .insert(users)
       .values([
-        { rut: "55555555-5", fullName: "Padre Activo", email: "pa@test.cl", role: "PARENT", status: "ACTIVE" },
-        { rut: "66666666-6", fullName: "Padre Inactivo", email: "pi@test.cl", role: "PARENT", status: "INACTIVE" },
+        { rut: "55555555-5", fullName: "Padre Activo", email: "pa@test.cl", roles: ["TEACHER", "PARENT"], status: "ACTIVE" },
+        { rut: "66666666-6", fullName: "Padre Inactivo", email: "pi@test.cl", roles: ["PARENT"], status: "INACTIVE" },
       ])
       .returning();
 
@@ -562,6 +576,8 @@ describe("Hito 5 — Módulo Profesor, IDOR Horizontal y Asistencia MIN(created_
         lessonNumber: 1,
         title: "L1 Desbloqueada",
         biblePassage: "Salmo 23",
+        parentSummary: ["El Señor guía y protege a toda nuestra familia cada semana con amor."],
+        reinforcementQuestions: ["¿Quién es nuestro Pastor?", "¿Cómo agradecemos Su cuidado?"],
         scheduleStatus: "FORCE_UNLOCKED",
       })
       .returning();
@@ -614,5 +630,95 @@ describe("Hito 5 — Módulo Profesor, IDOR Horizontal y Asistencia MIN(created_
       openingPct: 100,
       completionPct: 100,
     });
+  });
+
+  it("separa scope=assigned vs scope=all para SUPER_ADMIN+TEACHER y bloquea scope=all a TEACHER puro", async () => {
+    const { user: adminTeacher, cookie: atCookie } = await createUserSession({
+      rut: "77777777-7",
+      fullName: "Admin Profe",
+      email: "at@test.cl",
+      roles: ["SUPER_ADMIN", "TEACHER"],
+    });
+    const { user: pureTeacher, cookie: ptCookie } = await createUserSession({
+      rut: "88888888-8",
+      fullName: "Profe Puro",
+      email: "pt@test.cl",
+      roles: ["TEACHER"],
+    });
+
+    const [classA, classB] = await db.insert(classes).values([{ name: "Clase Scope A" }, { name: "Clase Scope B" }]).returning();
+    await db.insert(classTeachers).values([
+      { classId: classA.id, teacherId: adminTeacher.id },
+      { classId: classA.id, teacherId: pureTeacher.id },
+    ]);
+
+    const [studentB] = await db.insert(students).values({ classId: classB.id, fullName: "Alumno B", status: "ACTIVE" }).returning();
+    const [unitA, unitB] = await db
+      .insert(units)
+      .values([
+        { classId: classA.id, orderNumber: 1, title: "UA", status: "ACTIVE", pdfStorageKey: "units/sa/1.pdf" },
+        { classId: classB.id, orderNumber: 1, title: "UB", status: "ACTIVE", pdfStorageKey: "units/sb/1.pdf" },
+      ])
+      .returning();
+    const [lessonB] = await db
+      .insert(lessons)
+      .values({
+        unitId: unitB.id,
+        lessonNumber: 1,
+        title: "LB",
+        biblePassage: "Juan 3:16",
+        parentSummary: ["Dios amó tanto al mundo que dio a su Hijo único para salvarnos."],
+        reinforcementQuestions: ["¿Por qué vino Jesús?", "¿Cómo respondemos a Su amor?"],
+        scheduleStatus: "FORCE_UNLOCKED",
+      })
+      .returning();
+    expect(unitA.id).toBeTruthy();
+
+    // Por defecto (scope=assigned): SUPER_ADMIN+TEACHER solo ve Clase A y recibe 403 en ficha/tracking de Clase B
+    const assignedClasses = await getTeacherClassesHandler(req("/api/teacher/classes", { cookie: atCookie }));
+    expect(((await assignedClasses.json()) as { classes: { id: string }[] }).classes.map((c) => c.id)).toEqual([classA.id]);
+    const assignedUnits = await getTeacherUnitsHandler(req("/api/teacher/units", { cookie: atCookie }));
+    expect(((await assignedUnits.json()) as { units: { classId: string }[] }).units.map((u) => u.classId)).toEqual([classA.id]);
+    expect(
+      (await getStudentSheetHandler(req(`/api/teacher/students/${studentB.id}`, { cookie: atCookie }), {
+        params: Promise.resolve({ id: studentB.id }),
+      })).status,
+    ).toBe(403);
+    expect(
+      (await getLessonTrackingHandler(req(`/api/teacher/lessons/${lessonB.id}/tracking`, { cookie: atCookie }), {
+        params: Promise.resolve({ id: lessonB.id }),
+      })).status,
+    ).toBe(403);
+
+    // Con ?scope=all: SUPER_ADMIN+TEACHER ve ambas clases y accede 200 a ficha/tracking/kpis de Clase B
+    const allClasses = await getTeacherClassesHandler(req("/api/teacher/classes?scope=all", { cookie: atCookie }));
+    expect(((await allClasses.json()) as { classes: { id: string }[] }).classes).toHaveLength(2);
+    const allUnits = await getTeacherUnitsHandler(req("/api/teacher/units?scope=all", { cookie: atCookie }));
+    expect(((await allUnits.json()) as { units: { classId: string }[] }).units).toHaveLength(2);
+    expect((await getTeacherKpisHandler(req(`/api/teacher/kpis?scope=all&classId=${classB.id}`, { cookie: atCookie }))).status).toBe(200);
+    expect(
+      (await getStudentSheetHandler(req(`/api/teacher/students/${studentB.id}?scope=all`, { cookie: atCookie }), {
+        params: Promise.resolve({ id: studentB.id }),
+      })).status,
+    ).toBe(200);
+    expect(
+      (await getLessonTrackingHandler(req(`/api/teacher/lessons/${lessonB.id}/tracking?scope=all`, { cookie: atCookie }), {
+        params: Promise.resolve({ id: lessonB.id }),
+      })).status,
+    ).toBe(200);
+
+    // TEACHER puro pasando ?scope=all sigue restringido a Clase A y bloqueado (403) en Clase B
+    const ptClasses = await getTeacherClassesHandler(req("/api/teacher/classes?scope=all", { cookie: ptCookie }));
+    expect(((await ptClasses.json()) as { classes: { id: string }[] }).classes.map((c) => c.id)).toEqual([classA.id]);
+    expect(
+      (await getStudentSheetHandler(req(`/api/teacher/students/${studentB.id}?scope=all`, { cookie: ptCookie }), {
+        params: Promise.resolve({ id: studentB.id }),
+      })).status,
+    ).toBe(403);
+    expect(
+      (await getLessonTrackingHandler(req(`/api/teacher/lessons/${lessonB.id}/tracking?scope=all`, { cookie: ptCookie }), {
+        params: Promise.resolve({ id: lessonB.id }),
+      })).status,
+    ).toBe(403);
   });
 });

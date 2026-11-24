@@ -4,6 +4,7 @@ import {
   attendanceEditDeadlineYmd,
   computeUnlockAtFromSunday,
   isAttendanceEditWindowOpen,
+  isMondayInSantiago,
   todayInSantiago,
   validatePastOrTodaySunday,
 } from "@/lib/timezone";
@@ -103,5 +104,20 @@ describe("Hito 5 — Zona horaria America/Santiago, DST y MIN(created_at)", () =
         hasExistingAttendanceRow: false,
       }),
     ).toBe(false);
+  });
+
+  it("detecta lunes en America/Santiago en la ventana del cron (16:00Z/17:00Z) y rechaza domingo 23:59 Chile", () => {
+    // Domingo 2026-05-10 23:59 CLT (ya es lunes en UTC) -> false
+    expect(isMondayInSantiago(new Date("2026-05-11T03:59:00.000Z"))).toBe(false);
+    // Lunes 2026-05-11 00:01 CLT -> true
+    expect(isMondayInSantiago(new Date("2026-05-11T04:01:00.000Z"))).toBe(true);
+    // Ventana cron lunes invierno (CLT UTC-4: 12:00 y 13:00 Chile)
+    expect(isMondayInSantiago(new Date("2026-05-11T16:00:00.000Z"))).toBe(true);
+    expect(isMondayInSantiago(new Date("2026-05-11T17:00:00.000Z"))).toBe(true);
+    // Ventana cron lunes verano (CLST UTC-3: 13:00 y 14:00 Chile)
+    expect(isMondayInSantiago(new Date("2026-11-16T16:00:00.000Z"))).toBe(true);
+    expect(isMondayInSantiago(new Date("2026-11-16T17:00:00.000Z"))).toBe(true);
+    // Martes 16:00Z -> false
+    expect(isMondayInSantiago(new Date("2026-05-12T16:00:00.000Z"))).toBe(false);
   });
 });

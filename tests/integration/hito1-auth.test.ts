@@ -2,12 +2,14 @@ import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as adminUsersHandler } from "@/app/api/admin/users/route";
 import { GET as meHandler } from "@/app/api/auth/me/route";
 import { POST as logoutHandler } from "@/app/api/auth/logout/route";
 import { POST as onboardingHandler } from "@/app/api/auth/onboarding/route";
 import { POST as requestOtpHandler } from "@/app/api/auth/request-otp/route";
 import { POST as verifyOtpHandler } from "@/app/api/auth/verify-otp/route";
 import { POST as pingHandler } from "@/app/api/presence/ping/route";
+import { GET as teacherClassesHandler } from "@/app/api/teacher/classes/route";
 import { db } from "@/db";
 import { classes, classTeachers, parentStudents, pushSubscriptions, students, users } from "@/db/schema";
 import { invalidatePendingOtps, requireAuth, revokeAllSessions, sessionCookieName } from "@/lib/auth";
@@ -41,14 +43,20 @@ function extractSessionCookie(res: Response): string {
   return match[1];
 }
 
-async function createUser(data: { rut: string; email: string; role?: "PARENT" | "TEACHER" | "SUPER_ADMIN"; status?: "PENDING_ONBOARDING" | "ACTIVE" | "INACTIVE" }) {
+async function createUser(data: {
+  rut: string;
+  email: string;
+  role?: "PARENT" | "TEACHER" | "SUPER_ADMIN";
+  roles?: ("PARENT" | "TEACHER" | "SUPER_ADMIN")[];
+  status?: "PENDING_ONBOARDING" | "ACTIVE" | "INACTIVE";
+}) {
   const [u] = await db
     .insert(users)
     .values({
       rut: data.rut,
       fullName: "Usuario Prueba",
       email: data.email,
-      role: data.role ?? "PARENT",
+      roles: data.roles ?? [data.role ?? "PARENT"],
       status: data.status ?? "ACTIVE",
       onboardedAt: (data.status ?? "ACTIVE") === "ACTIVE" ? new Date() : null,
     })
@@ -289,6 +297,19 @@ describe("Hito 1 — Origin, sesión, logout, PENDING_ONBOARDING y presencia", (
 
     const meAfterLogout = await meHandler(apiReq("/api/auth/me", { method: "GET", cookie }));
     expect(meAfterLogout.status).toBe(401);
+
+    // Usuario PENDING_ONBOARDING con roles TEACHER/SUPER_ADMIN también recibe 403 en /api/teacher/* y /api/admin/*
+    const pendingMulti = await createUser({
+      rut: "18963546-K",
+      email: "pending-multi@example.com",
+      roles: ["SUPER_ADMIN", "TEACHER"],
+      status: "PENDING_ONBOARDING",
+    });
+    const pendingCode = await issueOtpAndGetCode(pendingMulti.rut);
+    const pendingLogin = await verifyOtpHandler(apiReq("/api/auth/verify-otp", { body: { rut: pendingMulti.rut, code: pendingCode } }));
+    const pendingCookie = extractSessionCookie(pendingLogin);
+    expect((await teacherClassesHandler(apiReq("/api/teacher/classes", { method: "GET", cookie: pendingCookie }))).status).toBe(403);
+    expect((await adminUsersHandler(apiReq("/api/admin/users", { method: "GET", cookie: pendingCookie }))).status).toBe(403);
   });
 
   it("impide login si usuario pasa a INACTIVE tras emitir OTP y revoca sesiones", async () => {
@@ -325,8 +346,8 @@ describe("Hito 1 — Origin, sesión, logout, PENDING_ONBOARDING y presencia", (
     const cookie = extractSessionCookie(loginRes);
 
     const meRes = await meHandler(apiReq("/api/auth/me", { method: "GET", cookie }));
-    const meBody = (await meRes.json()) as { user: { role: string; classes: { name: string }[] } };
-    expect(meBody.user.role).toBe("TEACHER");
+    const meBody = (await meRes.json()) as { user: { roles: string[]; classes: { name: string }[] } };
+    expect(meBody.user.roles).toEqual(["TEACHER"]);
     expect(meBody.user.classes.map((c) => c.name)).toEqual(["Intermedios"]);
 
     const adminCheck = await requireAuth(apiReq("/api/admin/users", { method: "GET", cookie }), {
@@ -341,18 +362,23 @@ describe("Hito 1 — Origin, sesión, logout, PENDING_ONBOARDING y presencia", (
     expect(teacherCheck.ok).toBe(true);
   });
 
-  it("rechaza con 401 tanto OTP expirado como sesión expirada y carga clases de SUPER_ADMIN si dicta clase", async () => {
-    const admin = await createUser({ rut: "18963546-K", email: "admin@example.com", role: "SUPER_ADMIN", status: "ACTIVE" });
+  it("rechaza con 401 tanto OTP expirado como sesión expirada y carga clases solo si tiene rol TEACHER", async () => {
+    const adminTeacher = await createUser({
+      rut: "18963546-K",
+      email: "admin@example.com",
+      roles: ["SUPER_ADMIN", "TEACHER"],
+      status: "ACTIVE",
+    });
     const [cls] = await db.insert(classes).values({ name: "Juveniles" }).returning();
-    await db.insert(classTeachers).values({ classId: cls.id, teacherId: admin.id });
+    await db.insert(classTeachers).values({ classId: cls.id, teacherId: adminTeacher.id });
 
     // OTP expirado (expires_at en el pasado) -> 401
     const expiredCode = await issueOtpAndGetCode("18963546-K");
-    await sql`UPDATE otp_codes SET expires_at = now() - interval '1 minute' WHERE user_id = ${admin.id}`;
+    await sql`UPDATE otp_codes SET expires_at = now() - interval '1 minute' WHERE user_id = ${adminTeacher.id}`;
     const expiredOtpRes = await verifyOtpHandler(apiReq("/api/auth/verify-otp", { body: { rut: "18963546-K", code: expiredCode } }));
     expect(expiredOtpRes.status).toBe(401);
 
-    // Nuevo OTP válido -> sesión activa incluye clases asignadas al SUPER_ADMIN
+    // Nuevo OTP válido -> sesión activa incluye clases asignadas al Admin + Profesor
     await sql`DELETE FROM rate_limits WHERE key LIKE 'otp:cd:%'`;
     const validCode = await issueOtpAndGetCode("18963546-K");
     const okRes = await verifyOtpHandler(apiReq("/api/auth/verify-otp", { body: { rut: "18963546-K", code: validCode } }));
@@ -361,11 +387,13 @@ describe("Hito 1 — Origin, sesión, logout, PENDING_ONBOARDING y presencia", (
 
     const meRes = await meHandler(apiReq("/api/auth/me", { method: "GET", cookie }));
     expect(meRes.status).toBe(200);
-    const meJson = (await meRes.json()) as { user: { classes: { name: string }[] } };
+    const meJson = (await meRes.json()) as { user: { roles: string[]; classes: { name: string }[]; children: unknown[] } };
+    expect(meJson.user.roles).toEqual(["SUPER_ADMIN", "TEACHER"]);
     expect(meJson.user.classes.map((c) => c.name)).toEqual(["Juveniles"]);
+    expect(meJson.user.children).toEqual([]);
 
     // Sesión expirada -> 401
-    await sql`UPDATE sessions SET expires_at = now() - interval '1 second' WHERE user_id = ${admin.id}`;
+    await sql`UPDATE sessions SET expires_at = now() - interval '1 second' WHERE user_id = ${adminTeacher.id}`;
     const meExpired = await meHandler(apiReq("/api/auth/me", { method: "GET", cookie }));
     expect(meExpired.status).toBe(401);
   });

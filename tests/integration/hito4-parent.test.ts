@@ -43,7 +43,8 @@ async function createUserSession(opts: {
   rut: string;
   fullName: string;
   email: string;
-  role: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  role?: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  roles?: ("SUPER_ADMIN" | "TEACHER" | "PARENT")[];
   status?: "ACTIVE" | "PENDING_ONBOARDING";
 }) {
   const [user] = await db
@@ -52,7 +53,7 @@ async function createUserSession(opts: {
       rut: opts.rut,
       fullName: opts.fullName,
       email: opts.email,
-      role: opts.role,
+      roles: opts.roles ?? [opts.role ?? "PARENT"],
       status: opts.status ?? "ACTIVE",
       onboardedAt: (opts.status ?? "ACTIVE") === "ACTIVE" ? new Date() : null,
     })
@@ -537,5 +538,53 @@ describe("Hito 4 — Visto individual, Completado selectivo (>1 hijo) y sincroni
     expect(viewLogs.length).toBeGreaterThanOrEqual(2);
     expect(completeLogs).toHaveLength(1);
     expect(uncompleteLogs).toHaveLength(1);
+  });
+
+  it("permite a usuarios multi-rol con PARENT acceder, completar y desmarcar en /api/parent/*", async () => {
+    const { user: teacherParent, cookie: tpCookie } = await createUserSession({
+      rut: "16777888-9",
+      fullName: "Profe Apoderado",
+      email: "tp-parent@test.cl",
+      roles: ["SUPER_ADMIN", "TEACHER", "PARENT"],
+    });
+    const [cls] = await db.insert(classes).values({ name: "MultiRol Clase" }).returning();
+    const [child] = await db.insert(students).values({ classId: cls.id, fullName: "Mateo MR", status: "ACTIVE" }).returning();
+    await db.insert(parentStudents).values({ parentId: teacherParent.id, studentId: child.id, relationship: "Papá" });
+
+    const [unit] = await db
+      .insert(units)
+      .values({ classId: cls.id, orderNumber: 1, title: "Unidad MR", pdfStorageKey: "units/mr/1.pdf", status: "ACTIVE" })
+      .returning();
+    const [lesson] = await db
+      .insert(lessons)
+      .values({
+        unitId: unit.id,
+        lessonNumber: 1,
+        title: "Lección Multi-Rol",
+        biblePassage: "Proverbios 22:6",
+        parentSummary: ["Instruye al niño en su camino y aun cuando fuere viejo no se apartará de él."],
+        reinforcementQuestions: ["¿Qué enseña Proverbios 22:6?", "¿Cómo aplicamos esto esta semana?"],
+        classSundayDate: "2026-05-10",
+        unlockAt: new Date(Date.now() - 86_400_000),
+        scheduleStatus: "SCHEDULED",
+      })
+      .returning();
+
+    const unitsRes = await getParentUnitsHandler(req("/api/parent/units", { cookie: tpCookie }));
+    expect(unitsRes.status).toBe(200);
+    const detailRes = await getParentLessonHandler(req(`/api/parent/lessons/${lesson.id}`, { cookie: tpCookie }), {
+      params: Promise.resolve({ id: lesson.id }),
+    });
+    expect(detailRes.status).toBe(200);
+    const compRes = await completeLessonHandler(
+      req(`/api/parent/lessons/${lesson.id}/complete`, { method: "POST", cookie: tpCookie, body: { studentIds: [child.id] } }),
+      { params: Promise.resolve({ id: lesson.id }) },
+    );
+    expect(compRes.status).toBe(200);
+    const uncompRes = await uncompleteLessonHandler(
+      req(`/api/parent/lessons/${lesson.id}/uncomplete`, { method: "POST", cookie: tpCookie, body: { studentIds: [child.id] } }),
+      { params: Promise.resolve({ id: lesson.id }) },
+    );
+    expect(uncompRes.status).toBe(200);
   });
 });

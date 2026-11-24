@@ -7,12 +7,26 @@ import { PATCH as patchLessonHandler } from "@/app/api/admin/lessons/[id]/route"
 import { POST as postponeHandler } from "@/app/api/admin/units/[id]/postpone/route";
 import { POST as processPdfHandler } from "@/app/api/admin/units/[id]/process-pdf/route";
 import { DELETE as deleteUnitHandler, GET as getUnitHandler, PATCH as patchUnitHandler } from "@/app/api/admin/units/[id]/route";
+import { PUT as putScheduleHandler } from "@/app/api/admin/units/[id]/schedule/route";
 import { POST as unpostponeHandler } from "@/app/api/admin/units/[id]/unpostpone/route";
 import { GET as listUnitsHandler } from "@/app/api/admin/units/route";
 import { POST as uploadUrlHandler } from "@/app/api/admin/units/upload-url/route";
+import { GET as getParentLessonHandler } from "@/app/api/parent/lessons/[id]/route";
 import { GET as teacherPdfHandler } from "@/app/api/teacher/units/[id]/pdf/route";
+import { GET as teacherUnitsHandler } from "@/app/api/teacher/units/route";
 import { db } from "@/db";
-import { auditLogs, classes, classTeachers, lessons, sessions, units, users } from "@/db/schema";
+import {
+  auditLogs,
+  classes,
+  classTeachers,
+  lessons,
+  parentStudents,
+  sessions,
+  students,
+  unitSpecialSundays,
+  units,
+  users,
+} from "@/db/schema";
 import { generateSessionToken, hashToken, sessionCookieName } from "@/lib/auth";
 import * as geminiModule from "@/lib/gemini";
 import * as pdfModule from "@/lib/pdf";
@@ -36,14 +50,20 @@ function req(path: string, init: { method?: string; body?: unknown; cookie?: str
   });
 }
 
-async function createUserSession(opts: { rut: string; email: string; role: "SUPER_ADMIN" | "TEACHER" | "PARENT" }) {
+async function createUserSession(opts: {
+  rut: string;
+  email: string;
+  role?: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  roles?: ("SUPER_ADMIN" | "TEACHER" | "PARENT")[];
+}) {
+  const effectiveRoles = opts.roles ?? [opts.role ?? "PARENT"];
   const [user] = await db
     .insert(users)
     .values({
       rut: opts.rut,
-      fullName: `User ${opts.role}`,
+      fullName: `User ${effectiveRoles.join("_")}`,
       email: opts.email,
-      role: opts.role,
+      roles: effectiveRoles,
       status: "ACTIVE",
       onboardedAt: new Date(),
     })
@@ -82,12 +102,12 @@ beforeAll(() => {
     fakeBucket.delete(key);
   });
 
-  vi.spyOn(pdfModule, "extractAndSplitUnitPdf").mockImplementation(async (buf) => {
+  vi.spyOn(pdfModule, "extractAndSplitUnitPdf").mockImplementation(async (buf, lessonCount = 14) => {
     if (!pdfModule.hasPdfMagicBytes(buf)) throw new Error("No PDF");
     return {
       scannedWarning: false,
       totalPages: 42,
-      drafts: Array.from({ length: 14 }, (_, i) => ({
+      drafts: Array.from({ length: lessonCount }, (_, i) => ({
         lessonNumber: i + 1,
         title: `Lección ${i + 1}: Título base`,
         rawText: `Contenido pedagógico extraído de la lección número ${i + 1}.`,
@@ -205,9 +225,11 @@ describe("Hito 3 — Unidades PDF, Storage, IA y Compuerta ACTIVE", () => {
     expect(await db.select().from(units).where(eq(units.id, unitId))).toHaveLength(0);
   });
 
-  it("generación IA audita LESSON_AI_GENERATE, compuerta ACTIVE valida completitud + unicidad 409 y coexistencia", async () => {
+  it("generación IA audita LESSON_AI_GENERATE, valida compuerta ACTIVE, permite publicación anticipada y resumen ligero", async () => {
     const { cookie: adminCookie } = await createUserSession({ rut: "18963546-K", email: "a@a.cl", role: "SUPER_ADMIN" });
+    const { user: teacher } = await createUserSession({ rut: "21111222-3", email: "t1@a.cl", role: "TEACHER" });
     const [cls] = await db.insert(classes).values({ name: "Primarios" }).returning();
+    await db.insert(classTeachers).values({ classId: cls.id, teacherId: teacher.id });
 
     // Crear 3 unidades: U1 (será FINISHED), U2 (será ACTIVE), U3 (quedará DRAFT)
     const createReadyUnit = async (order: number, title: string, startSunday: string) => {
@@ -255,6 +277,7 @@ describe("Hito 3 — Unidades PDF, Storage, IA y Compuerta ACTIVE", () => {
         }),
         { params: Promise.resolve({ id: unitId }) },
       );
+      await db.update(lessons).set({ assignedTeacherId: teacher.id }).where(eq(lessons.unitId, unitId));
 
       return { unitId, drafts };
     };
@@ -272,14 +295,14 @@ describe("Hito 3 — Unidades PDF, Storage, IA y Compuerta ACTIVE", () => {
     const u1Lessons = await db.select().from(lessons).where(eq(lessons.unitId, u1.unitId));
     expect(u1Lessons.every((l) => l.pushSent)).toBe(true);
 
-    // Intentar activar U2 mientras U1 sigue ACTIVE -> 409 Conflict
-    const conflictAct = await patchUnitHandler(
+    // Activar U2 anticipadamente mientras U1 sigue ACTIVE -> 200 OK (profesores ven ambas con anticipación)
+    const earlyPublishRes = await patchUnitHandler(
       req(`/api/admin/units/${u2.unitId}`, { method: "PATCH", cookie: adminCookie, body: { status: "ACTIVE" } }),
       { params: Promise.resolve({ id: u2.unitId }) },
     );
-    expect(conflictAct.status).toBe(409);
+    expect(earlyPublishRes.status).toBe(200);
 
-    // Finalizar U1 -> activar U2 -> conviven U1(FINISHED) + U2(ACTIVE) + U3(DRAFT) en GET /api/admin/units
+    // Finalizar U1 -> conviven U1(FINISHED) + U2(ACTIVE) + U3(DRAFT) en GET /api/admin/units y GET ?view=summary
     expect(
       (
         await patchUnitHandler(
@@ -288,18 +311,22 @@ describe("Hito 3 — Unidades PDF, Storage, IA y Compuerta ACTIVE", () => {
         )
       ).status,
     ).toBe(200);
-    expect(
-      (
-        await patchUnitHandler(
-          req(`/api/admin/units/${u2.unitId}`, { method: "PATCH", cookie: adminCookie, body: { status: "ACTIVE" } }),
-          { params: Promise.resolve({ id: u2.unitId }) },
-        )
-      ).status,
-    ).toBe(200);
 
     const listRes = await listUnitsHandler(req(`/api/admin/units?classId=${cls.id}`, { cookie: adminCookie }));
     const listBody = (await listRes.json()) as { items: { id: string; status: string }[] };
     expect(listBody.items.map((x) => x.status).sort()).toEqual(["ACTIVE", "DRAFT", "FINISHED"]);
+
+    const summaryRes = await listUnitsHandler(
+      req(`/api/admin/units?classId=${cls.id}&view=summary`, { cookie: adminCookie }),
+    );
+    expect(summaryRes.status).toBe(200);
+    const summaryBody = (await summaryRes.json()) as {
+      items: { id: string; lessonCount: number; hasSchedule: boolean; lessons?: unknown }[];
+    };
+    expect(summaryBody.items).toHaveLength(3);
+    expect(summaryBody.items[0].lessonCount).toBe(14);
+    expect(summaryBody.items[0].hasSchedule).toBe(true);
+    expect(summaryBody.items[0].lessons).toBeUndefined();
 
     // Verificar LESSON_AI_GENERATE en audit_logs
     const aiLogs = await db.select().from(auditLogs).where(eq(auditLogs.action, "LESSON_AI_GENERATE"));
@@ -311,7 +338,9 @@ describe("Hito 3 — Unidades PDF, Storage, IA y Compuerta ACTIVE", () => {
 describe("Hito 3 — Reprogramación +7/-7 días (Lunes AM + 409) y Descarga Profesor", () => {
   it("postpone el lunes 09:00 AM mueve +7d y unpostpone doble devuelve 409 Conflict", async () => {
     const { cookie: adminCookie } = await createUserSession({ rut: "18963546-K", email: "a@a.cl", role: "SUPER_ADMIN" });
+    const { user: teacher } = await createUserSession({ rut: "21111222-3", email: "tcal@a.cl", role: "TEACHER" });
     const [cls] = await db.insert(classes).values({ name: "Intermedios" }).returning();
+    await db.insert(classTeachers).values({ classId: cls.id, teacherId: teacher.id });
 
     const up = await uploadUrlHandler(
       req("/api/admin/units/upload-url", {
@@ -344,6 +373,7 @@ describe("Hito 3 — Reprogramación +7/-7 días (Lunes AM + 409) y Descarga Pro
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-05-11T13:00:00Z"));
 
+    await db.update(lessons).set({ assignedTeacherId: teacher.id }).where(eq(lessons.unitId, unitId));
     await patchUnitHandler(
       req(`/api/admin/units/${unitId}`, { method: "PATCH", cookie: adminCookie, body: { startSundayDate: "2026-05-10" } }),
       { params: Promise.resolve({ id: unitId }) },
@@ -435,12 +465,13 @@ describe("Hito 3 — Reprogramación +7/-7 días (Lunes AM + 409) y Descarga Pro
     const dlLogs = await db.select().from(auditLogs).where(eq(auditLogs.action, "PDF_DOWNLOAD"));
     expect(dlLogs).toHaveLength(1);
 
-    // FINISHED sigue disponible para TEACHER asignado y SUPER_ADMIN
+    // FINISHED sigue disponible para TEACHER asignado y para SUPER_ADMIN vía ?scope=all (403 sin scope=all si no está asignado)
     const { cookie: adminCookie } = await createUserSession({ rut: "21333444-6", email: "adm@a.cl", role: "SUPER_ADMIN" });
     await db.update(units).set({ status: "FINISHED" }).where(eq(units.id, activeUnit.id));
 
     expect((await teacherPdfHandler(req(`/api/teacher/units/${activeUnit.id}/pdf`, { cookie: t1Cookie }), { params: Promise.resolve({ id: activeUnit.id }) })).status).toBe(200);
-    expect((await teacherPdfHandler(req(`/api/teacher/units/${activeUnit.id}/pdf`, { cookie: adminCookie }), { params: Promise.resolve({ id: activeUnit.id }) })).status).toBe(200);
+    expect((await teacherPdfHandler(req(`/api/teacher/units/${activeUnit.id}/pdf`, { cookie: adminCookie }), { params: Promise.resolve({ id: activeUnit.id }) })).status).toBe(403);
+    expect((await teacherPdfHandler(req(`/api/teacher/units/${activeUnit.id}/pdf?scope=all`, { cookie: adminCookie }), { params: Promise.resolve({ id: activeUnit.id }) })).status).toBe(200);
   });
 
   it("RBAC 403 para TEACHER y PARENT en endpoints admin de unidades/lecciones", async () => {
@@ -493,7 +524,9 @@ describe("Hito 3 — Reprogramación +7/-7 días (Lunes AM + 409) y Descarga Pro
 
   it("H3-01/H3-02/H3-05: PDF corrupto limpia key, atomicidad PATCH unit, 0 lecciones (400), bloqueo FINISHED y DST/unpostpone", async () => {
     const { cookie: adminCookie } = await createUserSession({ rut: "17333444-5", email: "adm2@a.cl", role: "SUPER_ADMIN" });
+    const { user: teacher } = await createUserSession({ rut: "21111222-3", email: "tdst@a.cl", role: "TEACHER" });
     const [cls] = await db.insert(classes).values({ name: "Primarios" }).returning();
+    await db.insert(classTeachers).values({ classId: cls.id, teacherId: teacher.id });
 
     // 1. Upload URL sin procesar PDF todavía (0 lecciones)
     const up = await uploadUrlHandler(
@@ -563,7 +596,8 @@ describe("Hito 3 — Reprogramación +7/-7 días (Lunes AM + 409) y Descarga Pro
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-04-06T13:00:00Z")); // Lunes 2026-04-06 Chile (domingo en curso = 2026-04-05)
 
-    // Fijamos inicio el 2026-03-29 (L1=2026-03-29, L2=2026-04-05 DST abril)
+    // Asignar profesor y fijar inicio el 2026-03-29 (L1=2026-03-29, L2=2026-04-05 DST abril)
+    await db.update(lessons).set({ assignedTeacherId: teacher.id }).where(eq(lessons.unitId, unitId));
     await patchUnitHandler(
       req(`/api/admin/units/${unitId}`, { method: "PATCH", cookie: adminCookie, body: { startSundayDate: "2026-03-29", status: "ACTIVE" } }),
       { params: Promise.resolve({ id: unitId }) },
@@ -614,5 +648,445 @@ describe("Hito 3 — Reprogramación +7/-7 días (Lunes AM + 409) y Descarga Pro
         )
       ).status,
     ).toBe(409);
+  });
+
+  it("permite borrador parcial pero exige programación y padres 100% completos al publicar y al editar ACTIVE", async () => {
+    const { user: adminUser, cookie: adminCookie } = await createUserSession({
+      rut: "18963546-K",
+      email: "adm-sched@a.cl",
+      role: "SUPER_ADMIN",
+    });
+    const { user: teacherInClass, cookie: teacherCookie } = await createUserSession({ rut: "22334455-8", email: "tc@a.cl", role: "TEACHER" });
+    const { user: teacherOtherClass } = await createUserSession({ rut: "33445566-9", email: "to@a.cl", role: "TEACHER" });
+    const { user: parent, cookie: parentCookie } = await createUserSession({ rut: "44556677-0", email: "ps@a.cl", role: "PARENT" });
+
+    const [clsA, clsB] = await db.insert(classes).values([{ name: "Párvulos Sched" }, { name: "Otra" }]).returning();
+    await db.insert(classTeachers).values([
+      { classId: clsA.id, teacherId: teacherInClass.id },
+      { classId: clsB.id, teacherId: teacherOtherClass.id },
+    ]);
+    const [child] = await db.insert(students).values({ classId: clsA.id, fullName: "Hijo Sched", status: "ACTIVE" }).returning();
+    await db.insert(parentStudents).values({ parentId: parent.id, studentId: child.id });
+
+    const up = await uploadUrlHandler(
+      req("/api/admin/units/upload-url", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { classId: clsA.id, orderNumber: 1, title: "Unidad Programación", fileName: "sched.pdf" },
+      }),
+    );
+    const { unitId, storageKey } = (await up.json()) as { unitId: string; storageKey: string };
+    fakeBucket.set(storageKey, Buffer.from("%PDF-1.7\nsched"));
+    const proc = await processPdfHandler(
+      req(`/api/admin/units/${unitId}/process-pdf`, { method: "POST", cookie: adminCookie, body: { storageKey } }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(proc.status).toBe(200);
+    const { drafts } = (await proc.json()) as { drafts: { lessonId: string; lessonNumber: number }[] };
+
+    // Armar 14 domingos válidos reales con calendario UTC
+    const sundays14 = Array.from({ length: 14 }, (_, idx) => {
+      const dt = new Date(Date.UTC(2025, 0, 5 + idx * 7));
+      return dt.toISOString().slice(0, 10);
+    });
+    const invalidTeacherRes = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: drafts.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: idx === 0 ? teacherOtherClass.id : null,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(invalidTeacherRes.status).toBe(400);
+
+    // En DRAFT permite guardar con datos parciales (fechas null, profesores null y sin IA)
+    const partialDraftRes = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: drafts.map((d, idx) => ({
+            sundayDate: idx < 5 ? sundays14[idx] : null,
+            lessonId: d.lessonId,
+            assignedTeacherId: idx === 0 ? teacherInClass.id : null,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(partialDraftRes.status).toBe(200);
+
+    // Programación flexible en DRAFT (L3 en Domingo 1) pero sin todos los profesores ni IA -> publicar falla con 400
+    const reorderedLessons = [...drafts];
+    const tmp = reorderedLessons[0];
+    reorderedLessons[0] = reorderedLessons[2];
+    reorderedLessons[2] = tmp;
+
+    const draftSchedRes = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: reorderedLessons.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: idx === 0 ? teacherInClass.id : null,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(draftSchedRes.status).toBe(200);
+
+    const failActWithoutTeachers = await patchUnitHandler(
+      req(`/api/admin/units/${unitId}`, { method: "PATCH", cookie: adminCookie, body: { status: "ACTIVE" } }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(failActWithoutTeachers.status).toBe(400);
+
+    // Completar los 14 profesores en DRAFT pero aún sin IA en Padres -> sigue rechazando publicar (400)
+    await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: reorderedLessons.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: teacherInClass.id,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+
+    const failActWithoutParents = await patchUnitHandler(
+      req(`/api/admin/units/${unitId}`, { method: "PATCH", cookie: adminCookie, body: { status: "ACTIVE" } }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(failActWithoutParents.status).toBe(400);
+
+    // Generar las 14 lecciones de Padres y ahora Publicar -> 200 OK
+    for (const d of drafts) {
+      const gen = await generateLessonHandler(
+        req(`/api/admin/lessons/${d.lessonId}/generate`, {
+          method: "POST",
+          cookie: adminCookie,
+          body: { rawText: `Contenido bíblico completo de la lección ${d.lessonNumber} para familias.` },
+        }),
+        { params: Promise.resolve({ id: d.lessonId }) },
+      );
+      expect(gen.status).toBe(200);
+    }
+
+    const actRes = await patchUnitHandler(
+      req(`/api/admin/units/${unitId}`, { method: "PATCH", cookie: adminCookie, body: { status: "ACTIVE" } }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(actRes.status).toBe(200);
+
+    // En ACTIVE no permite guardar cambios con un profesor null ni con una Clase libre sin profesor (400)
+    const activeMissingTeacher = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: reorderedLessons.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: idx === 1 ? null : teacherInClass.id,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(activeMissingTeacher.status).toBe(400);
+
+    // En ACTIVE también rechaza Clase libre (FREE) sin profesor asignado (400)
+    const activeFreeMissingTeacher = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: reorderedLessons.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: teacherInClass.id,
+          })),
+          specialSundays: [{ sundayDate: "2025-04-20", mode: "FREE", assignedTeacherId: null, note: "Actividad especial" }],
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(activeFreeMissingTeacher.status).toBe(400);
+
+    // En ACTIVE rechaza asignar un SUPER_ADMIN puro (sin rol TEACHER) tanto en lección como en Clase libre (400)
+    const activeAdminAsLessonTeacher = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: reorderedLessons.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: idx === 0 ? adminUser.id : teacherInClass.id,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(activeAdminAsLessonTeacher.status).toBe(400);
+
+    const activeAdminAsFreeTeacher = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: reorderedLessons.map((d, idx) => ({
+            sundayDate: sundays14[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: teacherInClass.id,
+          })),
+          specialSundays: [{ sundayDate: "2025-04-20", mode: "FREE", assignedTeacherId: adminUser.id, note: "Especial" }],
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(activeAdminAsFreeTeacher.status).toBe(400);
+
+    // Profesor ve las 14 lecciones ordenadas cronológicamente con L3 primera y su turno asignado
+    const tUnits = await teacherUnitsHandler(req("/api/teacher/units", { cookie: teacherCookie }));
+    expect(tUnits.status).toBe(200);
+    const tBody = (await tUnits.json()) as {
+      units: { lessons: { lessonNumber: number; assignedTeacherId: string | null; assignedTeacherName: string | null }[] }[];
+    };
+    expect(tBody.units[0].lessons[0].lessonNumber).toBe(3);
+    expect(tBody.units[0].lessons[0].assignedTeacherId).toBe(teacherInClass.id);
+    expect(tBody.units[0].lessons[0].assignedTeacherName).toBe("User TEACHER");
+
+    // Padre sí puede acceder a L3 ya desbloqueada y con material completo (200)
+    const pAllowed = await getParentLessonHandler(
+      req(`/api/parent/lessons/${reorderedLessons[0].lessonId}`, { cookie: parentCookie }),
+      { params: Promise.resolve({ id: reorderedLessons[0].lessonId }) },
+    );
+    expect(pAllowed.status).toBe(200);
+
+    // Audita UNIT_SCHEDULE_SAVE
+    const schedAudit = await db.select().from(auditLogs).where(eq(auditLogs.action, "UNIT_SCHEDULE_SAVE"));
+    expect(schedAudit.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("soporta N dinámico (3 lecciones), persiste source_text para generar IA sin reenviarlo y nunca lo expone a profesores/padres", async () => {
+    const { cookie: adminCookie } = await createUserSession({ rut: "18963546-K", email: "adm-dyn@a.cl", role: "SUPER_ADMIN" });
+    const { user: teacher, cookie: teacherCookie } = await createUserSession({ rut: "22334455-8", email: "tdyn@a.cl", role: "TEACHER" });
+    const [cls] = await db.insert(classes).values({ name: "Serie Corta" }).returning();
+    await db.insert(classTeachers).values({ classId: cls.id, teacherId: teacher.id });
+
+    const up = await uploadUrlHandler(
+      req("/api/admin/units/upload-url", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { classId: cls.id, orderNumber: 1, title: "Mini Serie 3", fileName: "mini.pdf" },
+      }),
+    );
+    const { unitId, storageKey } = (await up.json()) as { unitId: string; storageKey: string };
+    fakeBucket.set(storageKey, Buffer.from("%PDF-1.7\nmini"));
+
+    const proc = await processPdfHandler(
+      req(`/api/admin/units/${unitId}/process-pdf`, {
+        method: "POST",
+        cookie: adminCookie,
+        body: { storageKey, lessonCount: 3 },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(proc.status).toBe(200);
+    const { drafts } = (await proc.json()) as { drafts: { lessonId: string; lessonNumber: number }[] };
+    expect(drafts).toHaveLength(3);
+
+    // Verifica que sourceText quedó persistido en Admin y genera IA sin reenviar rawText en el body
+    const adminUnitRes = await listUnitsHandler(req(`/api/admin/units?classId=${cls.id}`, { cookie: adminCookie }));
+    const adminBody = (await adminUnitRes.json()) as { items: { lessons: { sourceText: string | null }[] }[] };
+    expect(adminBody.items[0].lessons[0].sourceText).toContain("Contenido pedagógico extraído de la lección número 1");
+
+    const genNoBody = await generateLessonHandler(
+      req(`/api/admin/lessons/${drafts[0].lessonId}/generate`, { method: "POST", cookie: adminCookie, body: {} }),
+      { params: Promise.resolve({ id: drafts[0].lessonId }) },
+    );
+    expect(genNoBody.status).toBe(200);
+
+    for (const d of drafts.slice(1)) {
+      const g = await generateLessonHandler(
+        req(`/api/admin/lessons/${d.lessonId}/generate`, { method: "POST", cookie: adminCookie, body: {} }),
+        { params: Promise.resolve({ id: d.lessonId }) },
+      );
+      expect(g.status).toBe(200);
+    }
+
+    const sundays3 = ["2025-01-05", "2025-01-12", "2025-01-19"];
+    const put3 = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: drafts.map((d, idx) => ({
+            sundayDate: sundays3[idx],
+            lessonId: d.lessonId,
+            assignedTeacherId: teacher.id,
+          })),
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(put3.status).toBe(200);
+
+    const act3 = await patchUnitHandler(
+      req(`/api/admin/units/${unitId}`, { method: "PATCH", cookie: adminCookie, body: { status: "ACTIVE" } }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(act3.status).toBe(200);
+
+    // El endpoint de profesor nunca filtra sourceText
+    const tUnits = await teacherUnitsHandler(req("/api/teacher/units", { cookie: teacherCookie }));
+    expect(tUnits.status).toBe(200);
+    const tJson = (await tUnits.json()) as {
+      units: {
+        lessons: Record<string, unknown>[];
+        specialSundays: { sundayDate: string; mode: string; assignedTeacherId: string | null; note: string | null }[];
+      }[];
+    };
+    expect(tJson.units[0].lessons).toHaveLength(3);
+    expect("sourceText" in tJson.units[0].lessons[0]).toBe(false);
+    expect(tJson.units[0].specialSundays).toHaveLength(0);
+
+    // Correr +7d desde Lección 2 (2025-01-12) crea un domingo especial N/A en 2025-01-12
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2025-01-06T13:00:00Z"));
+    const shiftPlus = await postponeHandler(
+      req(`/api/admin/units/${unitId}/postpone`, {
+        method: "POST",
+        cookie: adminCookie,
+        body: { fromLessonNumber: 2 },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(shiftPlus.status).toBe(200);
+
+    const detailAfterPostpone = await getUnitHandler(
+      req(`/api/admin/units/${unitId}`, { cookie: adminCookie }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    const detailJson = (await detailAfterPostpone.json()) as {
+      item: {
+        lessons: { id: string; lessonNumber: number; classSundayDate: string }[];
+        specialSundays: { sundayDate: string; mode: "NA" | "FREE"; assignedTeacherId: string | null }[];
+      };
+    };
+    expect(detailJson.item.lessons.map((l) => l.classSundayDate)).toEqual(["2025-01-05", "2025-01-19", "2025-01-26"]);
+    expect(detailJson.item.specialSundays).toHaveLength(1);
+    expect(detailJson.item.specialSundays[0]).toMatchObject({
+      sundayDate: "2025-01-12",
+      mode: "NA",
+      assignedTeacherId: null,
+    });
+
+    // Cambiar 2025-01-12 a Libre con profesor y nota; el profesor lo ve en /api/teacher/units y unpostpone se protege (409)
+    const putFree = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: detailJson.item.lessons.map((l) => ({
+            sundayDate: l.classSundayDate,
+            lessonId: l.id,
+            assignedTeacherId: teacher.id,
+          })),
+          specialSundays: [
+            {
+              sundayDate: "2025-01-12",
+              mode: "FREE",
+              assignedTeacherId: teacher.id,
+              note: "Culto misionero",
+            },
+          ],
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(putFree.status).toBe(200);
+
+    const tUnitsFree = await teacherUnitsHandler(req("/api/teacher/units", { cookie: teacherCookie }));
+    const tUnitsFreeJson = (await tUnitsFree.json()) as {
+      units: { specialSundays: { sundayDate: string; mode: string; assignedTeacherId: string; note: string }[] }[];
+    };
+    expect(tUnitsFreeJson.units[0].specialSundays).toHaveLength(1);
+    expect(tUnitsFreeJson.units[0].specialSundays[0]).toMatchObject({
+      sundayDate: "2025-01-12",
+      mode: "FREE",
+      assignedTeacherId: teacher.id,
+      note: "Culto misionero",
+    });
+
+    const unpostBlocked = await unpostponeHandler(
+      req(`/api/admin/units/${unitId}/unpostpone`, {
+        method: "POST",
+        cookie: adminCookie,
+        body: { fromLessonNumber: 2 },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(unpostBlocked.status).toBe(409);
+
+    // Pasar 2025-01-12 a N/A (teacher enviado se fuerza a null) y revertir -7d limpia N/A automáticamente
+    const putNa = await putScheduleHandler(
+      req(`/api/admin/units/${unitId}/schedule`, {
+        method: "PUT",
+        cookie: adminCookie,
+        body: {
+          slots: detailJson.item.lessons.map((l) => ({
+            sundayDate: l.classSundayDate,
+            lessonId: l.id,
+            assignedTeacherId: teacher.id,
+          })),
+          specialSundays: [
+            {
+              sundayDate: "2025-01-12",
+              mode: "NA",
+              assignedTeacherId: teacher.id,
+              note: null,
+            },
+          ],
+        },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(putNa.status).toBe(200);
+
+    const spCheck = await db.select().from(unitSpecialSundays).where(eq(unitSpecialSundays.unitId, unitId));
+    expect(spCheck[0].assignedTeacherId).toBeNull();
+
+    const unpostOk = await unpostponeHandler(
+      req(`/api/admin/units/${unitId}/unpostpone`, {
+        method: "POST",
+        cookie: adminCookie,
+        body: { fromLessonNumber: 2 },
+      }),
+      { params: Promise.resolve({ id: unitId }) },
+    );
+    expect(unpostOk.status).toBe(200);
+    const spAfterUndo = await db.select().from(unitSpecialSundays).where(eq(unitSpecialSundays.unitId, unitId));
+    expect(spAfterUndo).toHaveLength(0);
+    const lessonsRestored = await db
+      .select()
+      .from(lessons)
+      .where(eq(lessons.unitId, unitId))
+      .orderBy(asc(lessons.lessonNumber));
+    expect(lessonsRestored.map((l) => l.classSundayDate)).toEqual(["2025-01-05", "2025-01-12", "2025-01-19"]);
   });
 });

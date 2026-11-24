@@ -12,6 +12,7 @@ import {
   reinforcementQuestionsSchema,
   relationshipSchema,
   specialCareSchema,
+  userRolesSchema,
   uuidV4Schema,
 } from "@/lib/validators";
 
@@ -44,6 +45,14 @@ describe("Hito 1 — Validadores Zod compartidos", () => {
       expect(phoneSchema.safeParse("123").success).toBe(false);
       expect(phoneSchema.parse(" +56912345678 ")).toBe("+56912345678");
       expect(phoneSchema.safeParse("1".repeat(16)).success).toBe(false);
+    });
+
+    it("valida catálogo fijo de parentesco (Mamá, Papá, Abuelo/a, Tío/a, Hermano/a, Tutor/a, Otro)", () => {
+      for (const rel of ["Mamá", "Papá", "Abuelo/a", "Tío/a", "Hermano/a", "Tutor/a", "Otro"]) {
+        expect(relationshipSchema.parse(rel)).toBe(rel);
+      }
+      expect(relationshipSchema.safeParse("Madre").success).toBe(false);
+      expect(relationshipSchema.safeParse("Primo").success).toBe(false);
     });
   });
 
@@ -120,6 +129,29 @@ describe("Hito 1 — Validadores Zod compartidos", () => {
       expect(birthDateSchema.safeParse("2026-05-10").success).toBe(true);
       expect(birthDateSchema.safeParse("2026-05-11").success).toBe(false);
       vi.useRealTimers();
+    });
+  });
+
+  describe("userRolesSchema (7 combinaciones válidas, paridad con CHECK SQL)", () => {
+    it.each([
+      { input: ["SUPER_ADMIN"], expected: ["SUPER_ADMIN"] },
+      { input: ["TEACHER"], expected: ["TEACHER"] },
+      { input: ["PARENT"], expected: ["PARENT"] },
+      { input: ["TEACHER", "SUPER_ADMIN"], expected: ["SUPER_ADMIN", "TEACHER"] },
+      { input: ["PARENT", "SUPER_ADMIN"], expected: ["SUPER_ADMIN", "PARENT"] },
+      { input: ["PARENT", "TEACHER"], expected: ["TEACHER", "PARENT"] },
+      { input: ["PARENT", "TEACHER", "SUPER_ADMIN"], expected: ["SUPER_ADMIN", "TEACHER", "PARENT"] },
+    ])("acepta y ordena canónicamente $input -> $expected", ({ input, expected }) => {
+      expect(userRolesSchema.parse(input)).toEqual(expected);
+    });
+
+    it.each([
+      { label: "array vacío", input: [] },
+      { label: "duplicados (MR-14)", input: ["TEACHER", "TEACHER"] },
+      { label: "más de 3 con duplicado", input: ["PARENT", "TEACHER", "SUPER_ADMIN", "PARENT"] },
+      { label: "rol inválido", input: ["ADMIN"] },
+    ])("rechaza $label", ({ input }) => {
+      expect(userRolesSchema.safeParse(input).success).toBe(false);
     });
   });
 });

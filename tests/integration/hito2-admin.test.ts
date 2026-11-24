@@ -47,16 +47,18 @@ function req(path: string, init: { method?: string; body?: unknown; cookie?: str
 async function createUserWithSession(opts: {
   rut: string;
   email: string;
-  role: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  role?: "SUPER_ADMIN" | "TEACHER" | "PARENT";
+  roles?: ("SUPER_ADMIN" | "TEACHER" | "PARENT")[];
   status?: "ACTIVE" | "PENDING_ONBOARDING" | "INACTIVE";
 }) {
+  const effectiveRoles = opts.roles ?? [opts.role ?? "PARENT"];
   const [user] = await db
     .insert(users)
     .values({
       rut: opts.rut,
-      fullName: `User ${opts.role}`,
+      fullName: `User ${effectiveRoles.join("_")}`,
       email: opts.email,
-      role: opts.role,
+      roles: effectiveRoles,
       status: opts.status ?? "ACTIVE",
       onboardedAt: (opts.status ?? "ACTIVE") === "ACTIVE" ? new Date() : null,
       lastSeenAt: new Date(),
@@ -112,7 +114,7 @@ describe("Hito 2 — RBAC, Clases, Unicidad y Protección Super Admin", () => {
         req("/api/admin/users", {
           method: "POST",
           cookie: teacherCookie,
-          body: { rut: "12345670-K", fullName: "Ana", email: "a@b.cl", role: "PARENT" },
+          body: { rut: "12345670-K", fullName: "Ana", email: "a@b.cl", roles: ["PARENT"] },
         }),
       )).status,
     ).toBe(403);
@@ -183,7 +185,7 @@ describe("Hito 2 — RBAC, Clases, Unicidad y Protección Super Admin", () => {
       req("/api/admin/users", {
         method: "POST",
         cookie: adminCookie,
-        body: { rut: "18.963.546-k", fullName: "Otro", email: "otro@example.com", role: "PARENT" },
+        body: { rut: "18.963.546-k", fullName: "Otro", email: "otro@example.com", roles: ["PARENT"] },
       }),
     );
     expect(dupRut.status).toBe(409);
@@ -192,13 +194,13 @@ describe("Hito 2 — RBAC, Clases, Unicidad y Protección Super Admin", () => {
       req("/api/admin/users", {
         method: "POST",
         cookie: adminCookie,
-        body: { rut: "12345670-K", fullName: "Otro", email: "ADMIN@EXAMPLE.COM", role: "PARENT" },
+        body: { rut: "12345670-K", fullName: "Otro", email: "ADMIN@EXAMPLE.COM", roles: ["PARENT"] },
       }),
     );
     expect(dupEmail.status).toBe(409);
 
     const selfDemote = await patchUserHandler(
-      req(`/api/admin/users/${admin.id}`, { method: "PATCH", cookie: adminCookie, body: { role: "PARENT" } }),
+      req(`/api/admin/users/${admin.id}`, { method: "PATCH", cookie: adminCookie, body: { roles: ["PARENT"] } }),
       { params: Promise.resolve({ id: admin.id }) },
     );
     expect(selfDemote.status).toBe(403);
@@ -273,8 +275,8 @@ describe("Hito 2 — RBAC, Clases, Unicidad y Protección Super Admin", () => {
     expect(deactivateRes.status).toBe(200);
 
     const listUsers = await usersGetHandler(req("/api/admin/users", { cookie: adminCookie }));
-    const usersBody = (await listUsers.json()) as { items: { id: string; role: string; isOnline: boolean }[] };
-    const adminRow = usersBody.items.find((u) => u.role === "SUPER_ADMIN");
+    const usersBody = (await listUsers.json()) as { items: { id: string; roles: string[]; isOnline: boolean }[] };
+    const adminRow = usersBody.items.find((u) => u.roles.includes("SUPER_ADMIN"));
     const parentRow = usersBody.items.find((u) => u.id === parent.id);
     expect(adminRow?.isOnline).toBe(true);
     expect(parentRow?.isOnline).toBe(false);
@@ -498,7 +500,7 @@ describe("Hito 2 — Alumnos (Historial de clases), Auditoría paginada y KPIs",
 
     // H2-05: cambio de rol revoca sesión activa
     const roleChangeRes = await patchUserHandler(
-      req(`/api/admin/users/${teacher.id}`, { method: "PATCH", cookie: adminCookie, body: { role: "PARENT" } }),
+      req(`/api/admin/users/${teacher.id}`, { method: "PATCH", cookie: adminCookie, body: { roles: ["PARENT"] } }),
       { params: Promise.resolve({ id: teacher.id }) },
     );
     expect(roleChangeRes.status).toBe(200);
@@ -554,7 +556,16 @@ describe("Hito 2 — Alumnos (Historial de clases), Auditoría paginada y KPIs",
     const [unit] = await db.insert(units).values({ classId: cls.id, orderNumber: 1, title: "U1", status: "ACTIVE" }).returning();
     const [lOpen] = await db
       .insert(lessons)
-      .values({ unitId: unit.id, lessonNumber: 1, scheduleStatus: "SCHEDULED", unlockAt: dsql`now() - interval '1 day'` })
+      .values({
+        unitId: unit.id,
+        lessonNumber: 1,
+        title: "Lección 1 Lista",
+        biblePassage: "Salmo 23",
+        parentSummary: ["Dios cuida de cada niño como un buen pastor todos los días en familia."],
+        reinforcementQuestions: ["¿Cómo cuida Dios de nosotros?", "¿Qué aprendimos hoy?"],
+        scheduleStatus: "SCHEDULED",
+        unlockAt: dsql`now() - interval '1 day'`,
+      })
       .returning();
     await db
       .insert(lessons)
@@ -570,5 +581,128 @@ describe("Hito 2 — Alumnos (Historial de clases), Auditoría paginada y KPIs",
     expect(kpis.openingPct).toBe(100);
     expect(kpis.completionExpected).toBe(1);
     expect(kpis.completionPct).toBe(100);
+  });
+
+  it("aplica buscadores limpios y guardrails 403/409 para multi-rol (7 combinaciones)", async () => {
+    const { user: admin, cookie: adminCookie } = await createUserWithSession({
+      rut: "18963546-K",
+      email: "admin.mr@example.com",
+      roles: ["SUPER_ADMIN"],
+    });
+    const { user: teacherParent } = await createUserWithSession({
+      rut: "12345670-K",
+      email: "tp.mr@example.com",
+      roles: ["TEACHER", "PARENT"],
+    });
+    const { user: pureTeacher } = await createUserWithSession({
+      rut: "987654-5",
+      email: "t.mr@example.com",
+      roles: ["TEACHER"],
+    });
+
+    // Solo Admin no puede asignarse como profesor en Clases (400)
+    const badClass = await classesPostHandler(
+      req("/api/admin/classes", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { name: "Clase Limpia", teacherIds: [admin.id] },
+      }),
+    );
+    expect(badClass.status).toBe(400);
+
+    // Admin puede agregarse TEACHER/PARENT a sí mismo sin cerrar su sesión actual
+    const selfAdd = await patchUserHandler(
+      req(`/api/admin/users/${admin.id}`, {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: { roles: ["SUPER_ADMIN", "TEACHER", "PARENT"] },
+      }),
+      { params: Promise.resolve({ id: admin.id }) },
+    );
+    expect(selfAdd.status).toBe(200);
+    expect((await meHandler(req("/api/auth/me", { cookie: adminCookie }))).status).toBe(200);
+
+    // Ahora sí puede asignarse a una clase junto a teacherParent
+    const okClass = await classesPostHandler(
+      req("/api/admin/classes", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { name: "Clase Limpia", teacherIds: [admin.id, teacherParent.id] },
+      }),
+    );
+    expect(okClass.status).toBe(201);
+    const clsId = ((await okClass.json()) as { item: { id: string } }).item.id;
+
+    // Solo Teacher no puede vincularse como apoderado en Alumnos (400); Teacher+Parent sí (201)
+    const badStudent = await studentsPostHandler(
+      req("/api/admin/students", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { fullName: "Alumno Test", classId: clsId, parents: [{ parentId: pureTeacher.id, relationship: "Papá" }] },
+      }),
+    );
+    expect(badStudent.status).toBe(400);
+
+    const okStudent = await studentsPostHandler(
+      req("/api/admin/students", {
+        method: "POST",
+        cookie: adminCookie,
+        body: { fullName: "Alumno Test", classId: clsId, parents: [{ parentId: teacherParent.id, relationship: "Mamá" }] },
+      }),
+    );
+    expect(okStudent.status).toBe(201);
+
+    // Quitar PARENT con alumno vinculado -> 409
+    const blockParentRemove = await patchUserHandler(
+      req(`/api/admin/users/${teacherParent.id}`, {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: { roles: ["TEACHER"] },
+      }),
+      { params: Promise.resolve({ id: teacherParent.id }) },
+    );
+    expect(blockParentRemove.status).toBe(409);
+
+    // Unidad ACTIVE con lección asignada a teacherParent -> quitar TEACHER o desactivar -> 409
+    const [activeUnit] = await db
+      .insert(units)
+      .values({ classId: clsId, orderNumber: 1, title: "Unidad Activa MR", status: "ACTIVE" })
+      .returning();
+    await db.insert(lessons).values({
+      unitId: activeUnit.id,
+      lessonNumber: 1,
+      title: "Lección 1",
+      assignedTeacherId: teacherParent.id,
+    });
+
+    const blockTeacherRemove = await patchUserHandler(
+      req(`/api/admin/users/${teacherParent.id}`, {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: { roles: ["PARENT"] },
+      }),
+      { params: Promise.resolve({ id: teacherParent.id }) },
+    );
+    expect(blockTeacherRemove.status).toBe(409);
+
+    const blockTeacherDeactivate = await patchUserHandler(
+      req(`/api/admin/users/${teacherParent.id}`, {
+        method: "PATCH",
+        cookie: adminCookie,
+        body: { status: "INACTIVE" },
+      }),
+      { params: Promise.resolve({ id: teacherParent.id }) },
+    );
+    expect(blockTeacherDeactivate.status).toBe(409);
+
+    // Sanitización de audit_logs.details: ningún registro persiste OTPs ni tokens de sesión
+    const logsRes = await auditLogsHandler(req("/api/admin/audit-logs?limit=50", { cookie: adminCookie }));
+    expect(logsRes.status).toBe(200);
+    const logsBody = (await logsRes.json()) as { items: { details: Record<string, unknown> | null }[] };
+    expect(logsBody.items.length).toBeGreaterThan(0);
+    for (const row of logsBody.items) {
+      const serialized = JSON.stringify(row.details ?? {});
+      expect(serialized).not.toMatch(/otp|codeHash|tokenHash|ed_session/i);
+    }
   });
 });
