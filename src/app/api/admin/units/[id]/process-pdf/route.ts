@@ -12,6 +12,9 @@ import { processPdfSchema, uuidV4Schema } from "@/lib/validators";
 
 type RouteCtx = { params: Promise<{ id: string }> };
 
+// Vercel Hobby + Fluid Compute: cubre descarga <=25MB + unpdf + extracción opcional de títulos Gemini.
+export const maxDuration = 60;
+
 export const POST = withErrorHandling(async (req: NextRequest, ctx: RouteCtx) => {
   const auth = await requireAuth(req, { allowedRoles: ["SUPER_ADMIN"] });
   if (!auth.ok) return auth.response;

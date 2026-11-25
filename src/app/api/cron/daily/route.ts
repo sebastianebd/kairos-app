@@ -13,6 +13,9 @@ function isValidCronAuthorization(headerValue: string | null): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+// Vercel Hobby + Fluid Compute: cubre limpieza diaria y envío Web Push agrupado de los lunes.
+export const maxDuration = 60;
+
 // Exento de validación Origin (invocado por Vercel Cron con CRON_SECRET).
 export const GET = withErrorHandling(async (req: NextRequest) => {
   if (!isValidCronAuthorization(req.headers.get("authorization"))) {

@@ -33,26 +33,29 @@ afterAll(async () => {
 });
 
 describe("Hito 0 — RLS", () => {
-  it("rowsecurity = true en el 100% de las tablas de public tras db:migrate", async () => {
+  it("rowsecurity = true en el 100% de las tablas de public y 0 políticas permisivas tras db:migrate", async () => {
     const rows = await sql`SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname = 'public'`;
     expect(rows.length).toBe(17);
     expect(rows.filter((r) => !r.rowsecurity)).toEqual([]);
+
+    const policies = await sql`SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'public'`;
+    expect(policies).toEqual([]);
   });
 
   it("db:migrate es idempotente (segunda ejecución sin error)", () => {
     expect(() => assertScriptOk("src/db/migrate.ts")).not.toThrow();
   });
 
-  it("el rol anon no puede leer, insertar ni eliminar en ninguna de las 17 tablas public", async () => {
+  it("los roles anon y authenticated no pueden leer, insertar ni eliminar en ninguna de las 17 tablas public", async () => {
     const tables = await sql<{ tablename: string }[]>`
       SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename
     `;
     expect(tables.length).toBe(17);
 
-    const denied = async (query: string) => {
+    const denied = async (role: "anon" | "authenticated", query: string) => {
       try {
         const rows = await sql.begin(async (tx) => {
-          await tx.unsafe("SET LOCAL ROLE anon");
+          await tx.unsafe(`SET LOCAL ROLE ${role}`);
           return tx.unsafe(query);
         });
         return rows.length === 0;
@@ -61,10 +64,12 @@ describe("Hito 0 — RLS", () => {
       }
     };
 
-    for (const { tablename } of tables) {
-      expect(await denied(`SELECT * FROM "${tablename}"`), `SELECT ${tablename}`).toBe(true);
-      expect(await denied(`INSERT INTO "${tablename}" DEFAULT VALUES`), `INSERT ${tablename}`).toBe(true);
-      expect(await denied(`DELETE FROM "${tablename}"`), `DELETE ${tablename}`).toBe(true);
+    for (const role of ["anon", "authenticated"] as const) {
+      for (const { tablename } of tables) {
+        expect(await denied(role, `SELECT * FROM "${tablename}"`), `${role} SELECT ${tablename}`).toBe(true);
+        expect(await denied(role, `INSERT INTO "${tablename}" DEFAULT VALUES`), `${role} INSERT ${tablename}`).toBe(true);
+        expect(await denied(role, `DELETE FROM "${tablename}"`), `${role} DELETE ${tablename}`).toBe(true);
+      }
     }
   });
 });
