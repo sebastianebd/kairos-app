@@ -11,7 +11,8 @@ FROM base AS builder
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build
+# DATABASE_URL temporal solo durante `next build` (module evaluation de rutas API); no se guarda en la imagen final
+RUN DATABASE_URL="postgres://build:build@127.0.0.1:5432/build" npm run build
 
 # Imagen final de producción (mantiene drizzle/, src/db/ y tsx para db:migrate y db:seed)
 FROM base AS runner
