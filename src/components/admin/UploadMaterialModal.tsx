@@ -118,13 +118,10 @@ export function UploadMaterialModal({
       };
 
       try {
-        const form = new FormData();
-        form.append("cacheControl", "3600");
-        form.append("", file);
         const putRes = await fetch(urlBody.signedUrl, {
           method: "PUT",
-          headers: { "x-upsert": "false" },
-          body: form,
+          headers: { "Content-Type": "application/pdf" },
+          body: file,
         });
         if (!putRes.ok) {
           throw new Error("Storage rechazó la subida del PDF (verifica tamaño <= 25 MB)");

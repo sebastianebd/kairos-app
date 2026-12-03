@@ -39,7 +39,13 @@ describe("Hito 0 — CSP con nonce (proxy.ts)", () => {
     expect(devScriptSrc).toContain("'unsafe-eval'");
   });
 
-  it("incluye el origen de SUPABASE_URL en connect-src cuando es válido", () => {
+  it("incluye el origen de S3_ENDPOINT (o SUPABASE_URL) en connect-src cuando es válido", () => {
+    vi.stubEnv("S3_ENDPOINT", "https://s3.us-east-005.backblazeb2.com/extra-path");
+    const s3Csp = run().headers.get("Content-Security-Policy") ?? "";
+    const s3ConnectSrc = s3Csp.split("; ").find((d) => d.startsWith("connect-src")) ?? "";
+    expect(s3ConnectSrc).toBe("connect-src 'self' https://s3.us-east-005.backblazeb2.com");
+
+    vi.stubEnv("S3_ENDPOINT", "");
     vi.stubEnv("SUPABASE_URL", "https://ejemplo-proyecto.supabase.co/storage/v1");
     const csp = run().headers.get("Content-Security-Policy") ?? "";
     const connectSrc = csp.split("; ").find((d) => d.startsWith("connect-src")) ?? "";

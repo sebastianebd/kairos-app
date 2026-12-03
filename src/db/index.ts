@@ -8,7 +8,9 @@ const globalForDb = globalThis as unknown as { __edSql?: ReturnType<typeof postg
 function createClient() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL no está definida");
-  return postgres(url, { prepare: false, max: 1 });
+  const parsedMax = Number(process.env.PG_MAX_CONNECTIONS);
+  const max = Number.isInteger(parsedMax) && parsedMax > 0 ? parsedMax : 10;
+  return postgres(url, { prepare: false, max });
 }
 
 // Con max: 1 todas las consultas comparten una conexión: dentro de db.transaction()

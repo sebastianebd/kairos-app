@@ -5,12 +5,13 @@ export function proxy(req: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const isDev = process.env.NODE_ENV !== "production";
 
-  // Dominio de Storage firmado de Supabase (solo servidor; sin NEXT_PUBLIC_)
-  let supabaseOrigin = "";
+  // Dominio de Storage firmado S3 / Backblaze B2 (y fallback SUPABASE_URL; solo servidor, sin NEXT_PUBLIC_)
+  const rawStorageUrl = process.env.S3_ENDPOINT || process.env.SUPABASE_URL;
+  let storageOrigin = "";
   try {
-    if (process.env.SUPABASE_URL) supabaseOrigin = new URL(process.env.SUPABASE_URL).origin;
+    if (rawStorageUrl) storageOrigin = new URL(rawStorageUrl).origin;
   } catch {
-    supabaseOrigin = "";
+    storageOrigin = "";
   }
 
   const csp = [
@@ -20,7 +21,7 @@ export function proxy(req: NextRequest) {
     "img-src 'self' data: blob:",
     "font-src 'self'",
     "worker-src 'self'",
-    `connect-src 'self'${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
+    `connect-src 'self'${storageOrigin ? ` ${storageOrigin}` : ""}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

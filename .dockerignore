@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+tests
+docs
+docker
+docker-compose.yml
+*.tsbuildinfo
+npm-debug.log*
