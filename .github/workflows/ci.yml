@@ -15,8 +15,8 @@ jobs:
     name: Lint & Unit Tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
@@ -45,8 +45,8 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
@@ -54,6 +54,8 @@ jobs:
         run: npm ci
       - name: Configure test environment
         run: cp .env.test.example .env.test
+      - name: Run database migrations on ed_test
+        run: npx tsx --env-file=.env.test src/db/migrate.ts
       - name: Run integration tests
         run: npm run test:integration
 
@@ -61,8 +63,8 @@ jobs:
     name: Production Build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
           cache: "npm"
